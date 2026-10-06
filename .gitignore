@@ -1,0 +1,16 @@
+# Raw/derived data is large (10GB+) and lives outside version control.
+# data/opendata is itself a separate git clone (SkillCorner/opendata) — do not nest it.
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+.env
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS
+.DS_Store
