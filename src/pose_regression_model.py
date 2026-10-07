@@ -1,0 +1,114 @@
+"""TEKNİK 3 — Öğrenilmiş regresyon (Random Forest), motion matching'in
+"kopyala" mantığı yerine parametrik bir fonksiyon öğrenir.
+
+Kaynak: reports/2024 pose simülasyon teknikleri.md — "Pseudo-label ince ayar /
+self-training" ailesi. Literatürdeki yöntemler (Suzuki ve ark. 2024,
+AthletePose3D) monoküler video varsayıyor; burada video yok, bu yüzden
+yöntem şu şekilde yeniden çerçevelendi: 2 etiketli (pose'lu) maçtan doğrudan
+(hareket özellikleri -> yerel poz) regresyonu öğrenip, 18 sadece-tracking
+maça bunu bir parametrik tahminci olarak uygulamak — AthletePose3D'nin
+"küçük spor-spesifik veriyle ince ayar, genel modelden daha iyi" bulgusunun
+sade bir yorumu (burada "ince ayar edilen genel model" yerine sıfırdan,
+küçük ama spor-spesifik bir regresör eğitiliyor).
+
+Random Forest seçildi çünkü: (a) çok-çıktılı (29*3=87 hedef) regresyonu
+nativen destekliyor, (b) motion matching gibi anlamsız ekstrapolasyon
+yapmak yerine ağaç yapısı sayesinde eğitim verisinin dışına fazla taşmıyor,
+(c) milyonlarca satırda (alt örneklemeyle) makul sürede eğitilebiliyor.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from sklearn.ensemble import RandomForestRegressor
+
+from src.pose_loading import JOINTS
+from src.pose_simulation import (
+    FEATURE_COLS_WITH_PHASE,
+    _local_pose_matrix,
+    _prepare_match_df,
+    _rotate,
+)
+
+
+@dataclass
+class RegressionModel:
+    model: RandomForestRegressor
+    feature_cols: list[str]
+    source_match_ids: list[int]
+
+
+def build_regression_model(
+    match_ids: int | list[int],
+    feature_cols: list[str] = FEATURE_COLS_WITH_PHASE,
+    max_train_rows: int = 300_000,
+    n_estimators: int = 200,
+    seed: int = 0,
+) -> RegressionModel:
+    """2 (veya daha fazla) pose-maçından (özellik -> yerel poz) regresyonu öğrenir.
+
+    max_train_rows: RF'nin makul sürede eğitilmesi için alt örnekleme —
+    motion-matching kütüphanesinin aksine, burada TÜM veriyi saklamaya
+    gerek yok, sadece genelleyen bir fonksiyon öğreniliyor.
+    """
+    if isinstance(match_ids, int):
+        match_ids = [match_ids]
+
+    dfs = [_prepare_match_df(mid) for mid in match_ids]
+    local_poses = [_local_pose_matrix(df) for df in dfs]
+
+    import pandas as pd
+    df = pd.concat(dfs, ignore_index=True)
+    local_pose = np.concatenate(local_poses, axis=0)
+
+    rng = np.random.default_rng(seed)
+    if len(df) > max_train_rows:
+        idx = rng.choice(len(df), size=max_train_rows, replace=False)
+        df = df.iloc[idx].reset_index(drop=True)
+        local_pose = local_pose[idx]
+
+    X = df[feature_cols].to_numpy(dtype=float)
+    y = local_pose  # (n, 87)
+
+    model = RandomForestRegressor(
+        n_estimators=n_estimators, max_depth=18, n_jobs=-1,
+        random_state=seed, min_samples_leaf=5,
+    )
+    model.fit(X, y)
+    return RegressionModel(model, feature_cols, match_ids)
+
+
+def query_pose_regression_batch(
+    reg: RegressionModel, features_raw: np.ndarray, root_xy: np.ndarray, heading: np.ndarray,
+) -> np.ndarray:
+    """query_pose_regression'ın vektörize hali — RF.predict() tüm satırları
+    tek seferde işler (bkz. pose_simulation.query_pose_batch)."""
+    local_flat = reg.model.predict(features_raw)  # (N, 87)
+    n = len(local_flat)
+    local = local_flat.reshape(n, len(JOINTS), 3)
+    fx, fy, fz = local[:, :, 0], local[:, :, 1], local[:, :, 2]
+    c = np.cos(heading)[:, None]
+    s = np.sin(heading)[:, None]
+    world_x = fx * c - fy * s + root_xy[:, 0:1]
+    world_y = fx * s + fy * c + root_xy[:, 1:2]
+    return np.stack([world_x, world_y, fz], axis=2)
+
+
+def query_pose_regression(
+    reg: RegressionModel, speed: float, accel: float, turning_rate: float,
+    phase: float | None, root_x: float, root_y: float, heading: float,
+) -> np.ndarray:
+    """TEKNİK 3 sorgulama: RF'nin doğrudan tahmini (retrieval değil)."""
+    values = {"speed": speed, "accel": accel, "turning_rate": turning_rate}
+    if "phase_sin" in reg.feature_cols:
+        values["phase_sin"] = 0.0 if phase is None or np.isnan(phase) else np.sin(2 * np.pi * phase)
+        values["phase_cos"] = 0.0 if phase is None or np.isnan(phase) else np.cos(2 * np.pi * phase)
+    X = np.array([[values[c] for c in reg.feature_cols]])
+    local_flat = reg.model.predict(X)[0]
+
+    local = local_flat.reshape(len(JOINTS), 3)
+    fx, fy, fz = local[:, 0], local[:, 1], local[:, 2]
+    dx, dy = _rotate(fx, fy, -heading)
+    return np.stack([dx + root_x, dy + root_y, fz], axis=1)
