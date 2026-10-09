@@ -36,10 +36,11 @@ from src.pose_simulation import (
     build_motion_library,
     load_pose_wide,
     query_pose,
+    query_pose_adaptive_hybrid,
     query_pose_kernel_weighted,
 )
 from src.export_excel_report import write_technique_report
-from src.stats_validation import format_report, hksj_pool_k2, moving_block_bootstrap_bca
+from src.stats_validation import BootstrapResult, format_report, hksj_pool_k2, moving_block_bootstrap_bca
 
 OUT_DIR = ROOT / "reports" / "technique_comparison"
 MATCH_PAIRS = [(1925299, 1996435), (1996435, 1925299)]
@@ -129,14 +130,62 @@ def evaluate_regression(train_id: int, test_id: int) -> tuple[np.ndarray, np.nda
     return _frame_mpjpe(preds, real), _frame_pa_mpjpe(preds, real)
 
 
+def evaluate_adaptive_hybrid(train_id: int, test_id: int) -> tuple[np.ndarray, np.ndarray]:
+    lib = build_motion_library(train_id)
+    test_df = _sequential_eval_sample(test_id, N_FRAMES, SEED)
+    real = _real_pose_array(test_df)
+
+    preds = np.stack([
+        query_pose_adaptive_hybrid(
+            lib, row.speed, row.accel, row.turning_rate, row.phase, row.x, row.y, row.heading
+        )
+        for row in test_df.itertuples(index=False)
+    ])
+    return _frame_mpjpe(preds, real), _frame_pa_mpjpe(preds, real)
+
+
 TECHNIQUES = {
     "1_motion_matching": evaluate_motion_matching,
     "2_kernel_weighted_knn": evaluate_kernel_weighted,
     "3_learned_regression_rf": evaluate_regression,
+    "4_adaptive_hybrid_knn": evaluate_adaptive_hybrid,
 }
 
 
+def _build_result_dict(name: str, fold_bca_mpjpe, fold_bca_pa, summary: pd.DataFrame) -> dict:
+    return {
+        "name": name,
+        "fold_bca_mpjpe": fold_bca_mpjpe,
+        "fold_bca_pa": fold_bca_pa,
+        "pooled_mpjpe": hksj_pool_k2([f for _, f in fold_bca_mpjpe]),
+        "pooled_pa": hksj_pool_k2([f for _, f in fold_bca_pa]),
+        "summary": summary,
+    }
+
+
 def run_technique(name: str, eval_fn) -> dict:
+    out_dir = OUT_DIR / name
+    summary_path = out_dir / "summary.csv"
+    if summary_path.exists():
+        print(f"\n{'=' * 70}\nTEKNİK: {name} — zaten mevcut, atlanıyor ({summary_path})\n{'=' * 70}")
+        summary = pd.read_csv(summary_path)
+        # n_boot/block_length sadece görüntüleme amaçlı; gerçek değerler summary.csv'de
+        # tutulmuyor, orijinal çalıştırmadaki sabit konfigürasyon (bkz. aşağıdaki
+        # moving_block_bootstrap_bca çağrısı) varsayılıyor.
+        fold_bca_mpjpe = [
+            (row["yön"], BootstrapResult(row["mpjpe_point"], row["mpjpe_ci_low"], row["mpjpe_ci_high"], 2000, 50))
+            for _, row in summary.iterrows()
+        ]
+        fold_bca_pa = [
+            (row["yön"], BootstrapResult(row["pa_mpjpe_point"], row["pa_mpjpe_ci_low"], row["pa_mpjpe_ci_high"], 2000, 50))
+            for _, row in summary.iterrows()
+        ]
+        result = _build_result_dict(name, fold_bca_mpjpe, fold_bca_pa, summary)
+        print(format_report(f"{name} — MPJPE (önbellekten)", fold_bca_mpjpe, result["pooled_mpjpe"]))
+        print()
+        print(format_report(f"{name} — PA-MPJPE (önbellekten)", fold_bca_pa, result["pooled_pa"]))
+        return result
+
     print(f"\n{'=' * 70}\nTEKNİK: {name}\n{'=' * 70}")
     fold_bca_mpjpe, fold_bca_pa = [], []
     raw_series = {}
@@ -163,7 +212,6 @@ def run_technique(name: str, eval_fn) -> dict:
     print(format_report(f"{name} — PA-MPJPE", fold_bca_pa, pooled_pa))
 
     # Bu tekniğin verisini AYRI kaydet
-    out_dir = OUT_DIR / name
     out_dir.mkdir(parents=True, exist_ok=True)
     for label, series in raw_series.items():
         pd.DataFrame(series).to_csv(out_dir / f"frame_errors_{label.replace('->', '_to_')}.csv", index=False)
@@ -186,14 +234,7 @@ def run_technique(name: str, eval_fn) -> dict:
     xlsx_path = write_technique_report(name, summary, raw_series, out_dir / "sonuclar.xlsx")
     print(f"  Excel raporu: {xlsx_path}")
 
-    return {
-        "name": name,
-        "fold_bca_mpjpe": fold_bca_mpjpe,
-        "fold_bca_pa": fold_bca_pa,
-        "pooled_mpjpe": pooled_mpjpe,
-        "pooled_pa": pooled_pa,
-        "summary": summary,
-    }
+    return _build_result_dict(name, fold_bca_mpjpe, fold_bca_pa, summary)
 
 
 if __name__ == "__main__":

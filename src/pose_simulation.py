@@ -268,6 +268,87 @@ def query_pose_kernel_weighted_batch(
     return np.stack([world_x, world_y, fz], axis=2)
 
 
+def _speed_zscore(lib: MotionLibrary, features_std: np.ndarray) -> np.ndarray:
+    """Standardize edilmiş hızın z-skoru.
+
+    İlk denemede "dinamiklik" ivme+dönüş-hızı büyüklüğü olarak tanımlanmıştı,
+    ama bu yanlış çıktı: derin diz fleksiyonu ani ivme/dönüş anlarında değil,
+    **her koşu adımının normal salınım fazında** (sabit hızda koşarken bile)
+    oluşuyor — biyomekanik olarak beklenen bir şey. İvme/dönüş kriteriyle
+    gerçek fleksiyonun en fazla ~%55'i korunabilirken (eşik ne olursa olsun
+    platoya ulaşıyordu), ham HIZ kriteriyle ~%85'i korunuyor — çünkü yürüme/
+    durma düşük hızda güvenle yumuşatılabilir ama yüksek hızda (koşu/sprint,
+    ivmeleniyor olsun olmasın) her adımda doğal fleksiyon döngüsü var.
+    """
+    speed_idx = lib.feature_cols.index("speed")
+    return features_std[..., speed_idx]
+
+
+def query_pose_adaptive_hybrid(
+    lib: MotionLibrary, speed: float, accel: float, turning_rate: float,
+    phase: float | None, root_x: float, root_y: float, heading: float,
+    k_min: int = 1, k_max: int = 15, speed_z_threshold: float = 0.1, bandwidth: float = 1.0,
+) -> np.ndarray:
+    """TEKNİK 4 — Hibrit: k, hıza (ortalamanın üstünde mi) göre uyarlanıyor.
+
+    Ortalama-üstü hızda (koşu/sprint) k -> k_min (Motion Matching gibi,
+    gerçekçiliği/fleksiyon dinamiğini korur); ortalama-altı hızda (yürüme/
+    durma) k -> k_max (Teknik 2 gibi, gürültüyü yumuşatır). Deneysel olarak
+    (bkz. src/optimize_hybrid_threshold.py) bu, hem Teknik 1'den düşük MPJPE
+    hem de gerçek derin-fleksiyonun ~%85'ini koruyan bir nokta buluyor —
+    ivme/dönüş-tabanlı ilk denemeden çok daha iyi.
+    """
+    q_std = _query_vector(lib, speed, accel, turning_rate, phase)
+    z_speed = _speed_zscore(lib, q_std)
+    frac = np.clip(z_speed / speed_z_threshold, 0, 1)
+    k = int(np.clip(round(k_max - (k_max - k_min) * frac), k_min, k_max))
+
+    dist, idx = lib.tree.query(q_std, k=k)
+    dist = np.atleast_1d(dist)
+    idx = np.atleast_1d(idx)
+    weights = np.exp(-0.5 * (dist / bandwidth) ** 2)
+    weights = weights / weights.sum() if weights.sum() > 0 else np.ones_like(weights) / len(weights)
+
+    local_avg = (lib.local_pose[idx] * weights[:, None]).sum(axis=0)
+    return _local_to_world(local_avg, root_x, root_y, heading)
+
+
+def query_pose_adaptive_hybrid_batch(
+    lib: MotionLibrary, features_raw: np.ndarray, root_xy: np.ndarray, heading: np.ndarray,
+    k_min: int = 1, k_max: int = 15, speed_z_threshold: float = 0.1, bandwidth: float = 1.0,
+) -> np.ndarray:
+    """query_pose_adaptive_hybrid'ın vektörize hali.
+
+    Tek bir k_max-NN sorgusu yapılıp, her satır için sadece ilk k_row (<=k_max)
+    komşu kullanılacak şekilde maskeleniyor — cKDTree satır-bazlı değişken k'yı
+    native desteklemediği için bu, aynı sonucu tek sorguda üreten bir numara.
+    """
+    features_std = (features_raw - lib.feature_mean) / lib.feature_std
+    dist, idx = lib.tree.query(features_std, k=k_max)  # (N, k_max)
+
+    z_speed = _speed_zscore(lib, features_std)  # (N,)
+    frac = np.clip(z_speed / speed_z_threshold, 0, 1)
+    k_row = np.clip(np.round(k_max - (k_max - k_min) * frac), k_min, k_max).astype(int)
+
+    col_idx = np.arange(k_max)[None, :]
+    mask = (col_idx < k_row[:, None]).astype(float)  # (N, k_max)
+
+    weights = np.exp(-0.5 * (dist / bandwidth) ** 2) * mask
+    weights = weights / weights.sum(axis=1, keepdims=True)
+
+    n = len(idx)
+    neighbor_local = lib.local_pose[idx.reshape(-1)].reshape(n, k_max, len(JOINTS) * 3)
+    local_avg = (neighbor_local * weights[:, :, None]).sum(axis=1)
+
+    local = local_avg.reshape(n, len(JOINTS), 3)
+    fx, fy, fz = local[:, :, 0], local[:, :, 1], local[:, :, 2]
+    c = np.cos(heading)[:, None]
+    s = np.sin(heading)[:, None]
+    world_x = fx * c - fy * s + root_xy[:, 0:1]
+    world_y = fx * s + fy * c + root_xy[:, 1:2]
+    return np.stack([world_x, world_y, fz], axis=2)
+
+
 def query_pose_batch(
     lib: MotionLibrary, features_raw: np.ndarray, root_xy: np.ndarray, heading: np.ndarray
 ) -> np.ndarray:

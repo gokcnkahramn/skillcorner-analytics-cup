@@ -35,6 +35,7 @@ from src.pose_regression_model import build_regression_model, query_pose_regress
 from src.pose_simulation import (
     FEATURE_COLS_NO_PHASE,
     build_motion_library,
+    query_pose_adaptive_hybrid_batch,
     query_pose_batch,
     query_pose_kernel_weighted_batch,
 )
@@ -105,11 +106,29 @@ def simulate_match(predict_batch: BatchPredictFn, match_id: int) -> pd.DataFrame
     return out
 
 
+# bkz. src/optimize_hybrid_threshold.py — grid-search sonucu seçildi (hız
+# z-skoru kriteri; ivme/dönüş-tabanlı ilk deneme yetersiz kalıp terk edildi)
+ADAPTIVE_SPEED_Z_THRESHOLD = 0.1
+
+
+def _missing_matches(name: str, targets: list[int]) -> list[int]:
+    out_dir = SIMULATED_DIR / name
+    return [m for m in targets if not (out_dir / f"{m}_pose_simulated.parquet").exists()]
+
+
 def run_technique(name: str, predict_batch: BatchPredictFn, targets: list[int]) -> None:
     out_dir = SIMULATED_DIR / name
     out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"\n=== Teknik: {name} -> {out_dir} ===")
-    for mid in targets:
+    missing = _missing_matches(name, targets)
+
+    skipped = len(targets) - len(missing)
+    if skipped:
+        print(f"\n=== Teknik: {name} -> {skipped}/{len(targets)} dosya zaten mevcut, atlanıyor ===")
+    if not missing:
+        return
+
+    print(f"=== Teknik: {name} -> {out_dir} ({len(missing)} dosya üretilecek) ===")
+    for mid in missing:
         t0 = time.time()
         out = simulate_match(predict_batch, mid)
         out_path = out_dir / f"{mid}_pose_simulated.parquet"
@@ -122,24 +141,48 @@ if __name__ == "__main__":
     targets = [m for m in all_match_ids() if m not in POSE_MATCH_IDS]
     print(f"{len(targets)} pose'suz maça uygulanacak: {targets}")
 
-    print("\nKütüphane/model kuruluyor (faz hariç, iki pose-maçı)...")
-    lib = build_motion_library(POSE_MATCH_IDS, feature_cols=FEATURE_COLS_NO_PHASE)
-    print(f"  motion-matching kütüphanesi: {lib.local_pose.shape[0]} örnek")
+    # Lib/model sadece gerçekten eksik dosya varsa kuruluyor — zaten üretilmiş
+    # teknikler için (örn. Teknik 1-3 tamamsa) hiçbir şey yeniden hesaplanmaz,
+    # özellikle pahalı RF eğitimi (~13dk/maç-çifti) gereksiz yere tekrarlanmaz.
+    need_lib = any(
+        _missing_matches(n, targets)
+        for n in ("1_motion_matching", "2_kernel_weighted_knn", "4_adaptive_hybrid_knn")
+    )
+    need_reg = bool(_missing_matches("3_learned_regression_rf", targets))
 
-    print("  RF regresyon modeli eğitiliyor (biraz sürebilir)...")
-    t0 = time.time()
-    reg = build_regression_model(POSE_MATCH_IDS, feature_cols=FEATURE_COLS_NO_PHASE)
-    print(f"  RF modeli eğitildi ({time.time() - t0:.1f}s)")
+    lib = None
+    if need_lib:
+        print("\nKütüphane kuruluyor (faz hariç, iki pose-maçı)...")
+        lib = build_motion_library(POSE_MATCH_IDS, feature_cols=FEATURE_COLS_NO_PHASE)
+        print(f"  motion-matching kütüphanesi: {lib.local_pose.shape[0]} örnek")
+    else:
+        print("\nKütüphane gerekmiyor (Teknik 1/2/4 zaten tamam), atlanıyor.")
 
-    run_technique("1_motion_matching", lambda f, r, h: query_pose_batch(lib, f, r, h), targets)
+    reg = None
+    if need_reg:
+        print("RF regresyon modeli eğitiliyor (biraz sürebilir)...")
+        t0 = time.time()
+        reg = build_regression_model(POSE_MATCH_IDS, feature_cols=FEATURE_COLS_NO_PHASE)
+        print(f"  RF modeli eğitildi ({time.time() - t0:.1f}s)")
+    else:
+        print("RF modeli gerekmiyor (Teknik 3 zaten tamam), atlanıyor.")
+
+    run_technique("1_motion_matching", lambda f, r, h: query_pose_batch(lib, f, r, h) if lib else None, targets)
     run_technique(
         "2_kernel_weighted_knn",
-        lambda f, r, h: query_pose_kernel_weighted_batch(lib, f, r, h, k=15, bandwidth=1.0),
+        lambda f, r, h: query_pose_kernel_weighted_batch(lib, f, r, h, k=15, bandwidth=1.0) if lib else None,
         targets,
     )
     run_technique(
         "3_learned_regression_rf",
-        lambda f, r, h: query_pose_regression_batch(reg, f, r, h),
+        lambda f, r, h: query_pose_regression_batch(reg, f, r, h) if reg else None,
+        targets,
+    )
+    run_technique(
+        "4_adaptive_hybrid_knn",
+        lambda f, r, h: query_pose_adaptive_hybrid_batch(
+            lib, f, r, h, k_min=1, k_max=15, speed_z_threshold=ADAPTIVE_SPEED_Z_THRESHOLD
+        ) if lib else None,
         targets,
     )
 

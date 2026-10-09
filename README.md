@@ -283,7 +283,9 @@ birbirine pratikte eşit (GA'ları tam örtüşüyor) ama Teknik 3, Teknik 2'den
   önermiştik. Ama tam-ölçek (18 maç) Faz 2b çalıştırıldığında ortaya çıkan bulgu bu tavsiyeyi
   **tersine çevirdi** — bkz. aşağıdaki Faz 2b bölümü: Teknik 2/3 düşük MPJPE'yi, hareketin doğal
   varyansını (özellikle diz fleksiyon dinamiğini) ezerek elde ediyor, bu da Faz 3'ün tam ihtiyaç
-  duyduğu sinyali yok ediyor. **Nihai öneri: Teknik 1 (Motion Matching).**
+  duyduğu sinyali yok ediyor. **Nihai karar (Teknik 4 geliştirildikten sonra): Teknik 4 (adaptif
+  hibrit)** — bkz. Faz 2a.3, hem Teknik 1'den düşük MPJPE hem de fleksiyon sinyalinin ~%78'ini
+  koruyor.
 
 ### Faz 2b — Genelleme (3 teknik, tamamlandı — KRİTİK BULGU: Teknik 2/3 fleksiyon sinyalini yok ediyor)
 
@@ -313,14 +315,11 @@ eleştirisi, PP-Motion'ın fiziksel-algısal makuliyet ayrımı).
 simülasyon yöntemi bu değişkeni zaten düzleştiriyorsa, üzerine kurulacak yorgunluk sinyali de
 anlamsızlaşır — **ölçmek istediğimiz şeyi simülasyon adımında kendi elimizle yok etmiş oluruz.**
 
-**Revize edilen öneri:** Faz 2a.2'deki "Teknik 2 production'a alınsın" tavsiyesi **geri çekiliyor**.
-Sadece ham pozisyon hatasına (MPJPE) bakarsak Teknik 2/3 kazanıyordu, ama Faz 3'ün ihtiyacı olan
-sinyal (hareket varyansı/fleksiyon dinamiği) açısından **Teknik 1 (Motion Matching) tercih edilmeli**
-— gerçek kareleri birebir kopyaladığı için doğal varyansı (ve dolayısıyla yorgunluk sinyalini)
-koruyor, pahasına biraz daha yüksek MPJPE'ye razı oluyoruz. Bu, "düşük hata = iyi yöntem" gibi
-tek-boyutlu bir karşılaştırmanın yanıltıcı olabileceğinin somut bir örneği — tam da
-`compare_techniques.py`'ın istatistiksel katmanını kurarken amaçladığımız türden bir uyarı, ama
-burada MPJPE'nin kendisi değil, **downstream kullanım amacına uygunluk** devreye girdi.
+**Revize edilen öneri (Teknik 4 ile güncellendi, bkz. Faz 2a.3):** Faz 2a.2'deki "Teknik 2
+production'a alınsın" tavsiyesi geri çekildi. İlk tepki "Teknik 1'e dön" oldu, ama ardından bu
+ikilemi çözmeye çalışan bir **4. teknik (adaptif hibrit)** geliştirildi — bkz. aşağıdaki Faz 2a.3.
+Bu, "düşük hata = iyi yöntem" gibi tek-boyutlu bir karşılaştırmanın yanıltıcı olabileceğinin somut
+bir örneği — burada MPJPE'nin kendisi değil, **downstream kullanım amacına uygunluk** devreye girdi.
 
 - [x] `src/apply_pose_simulation.py`: 3 teknik, 18 maç, `data/processed/pose_simulated/{teknik}/` altında ayrı ayrı üretildi
 - [x] `src/report_faz2.py`: her teknik için ayrı mantık kontrolü + Excel raporu (`reports/technique_comparison/{teknik}/faz2b_full_scale_sanity_check.xlsx`)
@@ -339,17 +338,126 @@ burada MPJPE'nin kendisi değil, **downstream kullanım amacına uygunluk** devr
   her biri için ayrı mantık kontrolü yapıp ayrı CSV/Excel'e yazıyor
   (`reports/technique_comparison/{teknik}/faz2b_full_scale_sanity_check.xlsx`)
 
+### Faz 2a.3 — Teknik 4: Adaptif Hibrit (tamamlandı, tam-ölçekte doğrulandı — production seçimi)
+
+Teknik 1 (gerçekçi ama yüksek MPJPE) ile Teknik 2 (düşük MPJPE ama fleksiyonu yok eden) arasında
+tek bir anatomik olarak tutarlı pose üzerinden (joint'leri farklı tekniklerden karıştırmadan) bir
+orta yol aranmaya çalışıldı: **Teknik 2'nin k (kaç komşu ortalanıyor) parametresini sabit tutmak
+yerine hareket durumuna göre uyarlamak** — dinamik anlarda k→1 (Teknik 1 gibi), durağan anlarda
+k→15 (Teknik 2 gibi).
+
+**İlk deneme başarısız oldu ve neden önemli bir ders verdi:** "Dinamiklik" ilk başta ivme+dönüş-hızı
+büyüklüğü olarak tanımlanmıştı (sprint/keskin dönüş = dinamik varsayımıyla). Sonuç: eşik ne olursa
+olsun gerçek derin-fleksiyonun en fazla **~%55'i** korunabiliyordu (platoya ulaşıyordu — eşiği
+düşürmeye devam etmek işe yaramıyordu). **Kök neden:** derin diz fleksiyonu ani ivme/dönüş anlarında
+değil, **her koşu adımının normal salınım fazında** (sabit hızda koşarken bile) oluşuyor — bu
+biyomekanik olarak beklenen bir şey (yürüyüşte yok ama koşu/sprintte her adımda var). İvme/dönüş
+kriteri bunu yakalayamıyordu çünkü düz, sabit-hızlı koşu düşük ivme/dönüş gösteriyor ama yine de
+her adımda derin fleksiyon içeriyor.
+
+**Düzeltme:** Kriter, ham **hıza** çevrildi (ortalamanın üstünde mi). Yürüme/durma güvenle
+yumuşatılabilir (zaten az fleksiyon var), yüksek hızda (koşu/sprint, ivmeleniyor olsun olmasın)
+k→1. Sonuç çarpıcı: `src/optimize_hybrid_threshold.py` ile grid-search yapıldı (bkz. script'in
+dokümantasyonu), **`speed_z_threshold=0.1`** seçildi:
+
+| Teknik | MPJPE (2-maç çapraz, 8K örneklem) | Gerçek derin-fleksiyonun korunma oranı |
+|---|---|---|
+| 1. Motion Matching | ~31.7cm | ~%100 (referans) |
+| 2. Çekirdek-ağırlıklı k-NN | ~23.5cm | ~%4 |
+| **4. Adaptif hibrit (speed_z_threshold=0.1)** | **~26.75cm** | **~%82** |
+
+Teknik 4, Teknik 1'den **düşük MPJPE** (~%16 daha iyi) **ve** gerçek fleksiyon dinamiğinin büyük
+kısmını (~%82) koruyor — gerçek bir kazan-kazan, Teknik 2'nin "ucuz ama anlamsız" kazancının aksine.
+
+- [x] `src/pose_simulation.py`: `query_pose_adaptive_hybrid[_batch]` — tek bir k_max=15-NN sorgusu
+      yapılıp her satır için sadece ilk `k_row` (hıza göre hesaplanan, ≤15) komşu maskelenerek
+      kullanılıyor (cKDTree satır-bazlı değişken k'yı native desteklemediği için)
+- [x] `src/optimize_hybrid_threshold.py`: eşik grid-search'ü (önce yanlış ivme/dönüş kriteriyle,
+      sonra doğru hız kriteriyle) — negatif eşiklerin formülün işaretini ters çevirip anlamsız
+      sonuç ürettiği de bu süreçte fark edildi (sadece pozitif aralık geçerli)
+- [x] `src/apply_pose_simulation.py` ve `src/compare_techniques.py`'a Teknik 4 eklendi
+- [x] **Dosya-varsa-atla mantığı eklendi:** `apply_pose_simulation.py` artık her teknik için
+      18 maçın hepsi zaten üretilmişse o tekniği (ve gerekiyorsa pahalı RF eğitimini) tamamen
+      atlıyor — sadece eksik olan (örn. yeni eklenen Teknik 4) üretiliyor
+- **Durum: TAMAMLANDI — 18 maçlık tam-ölçek sonucu doğrulandı.**
+
+**Tam-ölçek (18 maç) karşılaştırma — `report_faz2.py` çıktısı:**
+
+| Teknik | Diz açısı medyanı | std | Derin fleksiyon (<100°) | MPJPE (2-maç çapraz, 15K frame) |
+|---|---|---|---|---|
+| 1. Motion Matching | 139.2° | 22.7° | **%8.50** (referans) | 28.14cm |
+| 2. Çekirdek-ağırlıklı k-NN | 150.0° | 17.9° | %0.35 | 20.79cm |
+| 3. RF regresyon | 151.5° | 17.8° | %0.01 | 20.18cm |
+| **4. Adaptif hibrit** | 151.1° | **23.1°** | **%6.60 (~%78'i)** | **23.67cm** |
+
+**Dikkat çeken nüans:** Teknik 4'ün diz açısı medyanı (151°) beklenenden yüksek çıktı — Teknik 1'e
+değil Teknik 2/3'e yakın. Ama **std (23.1°, Teknik 1'inkine neredeyse eşit) ve derin-fleksiyon
+oranı (gerçek oranın ~%78'i)** Teknik 1'e çok yakın. Yorum: hibrit iki alt-popülasyonu karıştırıyor
+— yavaş frame'lerde (muhtemelen maçın çoğunluğu) smoothing uygulanıp dağılımın **merkezini**
+yukarı çekiyor, ama yüksek hızlı (koşu/sprint) frame'lerde k=1'e düşüp gerçek varyansı/derin
+fleksiyonu koruyor. Faz 3'ün asıl ilgilendiği sinyal (sprint sırasındaki fleksiyon düşüşü, bkz.
+literatür 57°→37° bulgusu) tam da bu yüksek-hız alt kümesinde — yani medyan kayması Faz 3 için
+muhtemelen önemli değil, ama bu varsayım Faz 3a'da (hız-dilimine göre ayrıştırılmış analiz) teyit
+edilmeli.
+
+**Nihai karar:** Teknik 4 (adaptif hibrit), Teknik 1'e göre **~%16 daha düşük MPJPE** sağlarken
+derin-fleksiyon sinyalinin **~%78'ini** koruyor (Teknik 2/3'ün ~%0-4'üne karşı) — bu açık ara en iyi
+denge noktası. **Faz 3a/3b'ye Teknik 4'ün çıktısıyla devam edilecek**, ama hız-dilimine göre ayrı
+analiz yapılarak medyan-kayması etkisinin fatigue sinyalini bozup bozmadığı erken aşamada kontrol
+edilmeli.
+
 ---
 
 ### BİLEŞEN 2: Defans Üzerinden Enerji/Yorgunluk Analizi
 
+### Faz 3 — 2024+ literatür taraması (tamamlandı, bulgulara göre plan revize edildi)
+
+`/deep-research` ile ikinci bir tarama yapıldı (futbol/koşu sporlarında pose-tabanlı yorgunluk,
+yorgunluk-savunma ilişkisi, substitution-zamanlaması). **Not:** Workflow'un otomatik sentez adımı
+bozuk çıktı verdi (placeholder veri döndürdü); bulgular, workflow'un ham journal'ından (23 kaynak,
+51 doğrulanmış iddia) elle derlendi — ayrı bir rapor dosyası üretilmedi, bulgular doğrudan aşağıya
+işlendi.
+
+**Faz 3a planını değiştiren bulgular:**
+- **Diz fleksiyonu-yorgunluk ilişkisi sanıldığından daha belirsiz:** 2025 tarihli bir derleme,
+  literatürün bu konuda **tutarsız** olduğunu gösteriyor (bazı çalışmalar artış, bazıları azalış,
+  bazıları değişim yok buluyor, koşu protokolüne bağlı) — daha önce dayandığımız tek yönlü "57°→37°"
+  bulgusu literatürün tamamını temsil etmiyor.
+- **Yer temas süresi basitçe artmıyor, yeniden dağılıyor:** Ön ayak temas süresi azalırken topuk/orta
+  ayak temas süresi artıyor.
+- **Çarpıcı bulgu:** 2026 tarihli bir çalışma, yorgunluk etkisinin **bacak mekaniğinden çok gövde/
+  pelvis hareketinde** yoğunlaştığını gösteriyor — elimizdeki eklem setinde (midHip, neck, omuzlar)
+  zaten var olan **gövde eğimi** göstergesi, diz fleksiyonu kadar (belki ondan daha) güvenilir olabilir.
+- **Bireyselleştirme şart:** Birden fazla kaynak, yorgunluk etkisinin popülasyon-geneli değil
+  **oyuncuya-özgü, ince** değişimler olduğunu vurguluyor — kompozit indeks oyuncunun **kendi maç-içi
+  ortalamasına göre** normalize edilmeli (PSV99 mantığıyla tutarlı).
+
+**Faz 3b'yi doğrulayan bulgu:** 2024 Scientific Reports makalesi tracking verisinden PLS-SEM ile
+3-bileşenli bir kompozit fiziksel performans indeksi kurmuş (metodolojik şablon olarak faydalı) ama
+savunma metrikleriyle **hiç ilişkilendirmemiş**. İki 2024/2025 makalesi (time-to-intercept / Pitch
+Control tabanlı) sofistike pressing-yoğunluğu metrikleri üretmiş ama ikisi de "yorgunlukla
+ilişkilendirme"yi **açıkça gelecek çalışma olarak bırakmış**. Sonuç: bu bağlantı 2024/2025'te de
+hâlâ kurulmamış — projenin özgünlüğü teyit ediliyor, ama kopyalanacak bir şablon da yok.
+
+**Faz 4'ün beklentisini ayarlayan bulgular:** 2025 UEFA EURO 2024 analizi (466 değişiklik, 51 maç):
+değişikliklerin **%72'si taktiksel**, yorgunluk-kaynaklı değil; en etkili pencere 60-85. dakika — bu,
+"sub kararı çok faktörlü" uyarımızı somut sayılarla destekliyor. 2026 tarihli bir Dijkhuis-takipçisi
+(GPS+HR tabanlı, iyi kaynaklı) oyun-süresi tahmininde **zayıf performans** elde etmiş (R²=0.17, MAE
+22.5dk) — bu, bizim "karar destek sinyali" hedefimiz için gerçekçi bir beklenti çıtası: yüksek
+kesinlik iddia etmemeliyiz, ama simüle edilmiş yorgunluk seviyelerine göre eşik-dakika tahmini
+üretme yöntemi (z-FAmatch benzeri) doğrudan uyarlanabilir bir metodolojik şablon.
+
 ### Faz 3a — Pose'dan yorgunluk göstergesi çıkarımı (2 gerçek pose-maçı, keşifsel)
-- **Girdi:** `bodypose/raw/{id}.jsonl` (gerçek pose), Faz 1 tablosu
-- **Olası özellikler (literatür destekli, bkz. Kaynaklar):**
-  - Adım frekansı / adım uzunluğu değişimi (ayak bileği/parmak joint'leri)
-  - Duruş yüksekliği / gövde açısı bozulması (omuz-kalça-diz hizası)
-  - Hareket genliği / joint hız varyansı
-  - Baş/üst vücut salınımı (nose/neck joint'i, "Visual Exploratory Behaviour" referansına paralel)
+- **Girdi:** `bodypose/raw/{id}.jsonl` (gerçek pose), Faz 1 tablosu, Teknik 4'ün simüle pose'u
+- **Özellikler (2024+ literatüre göre revize edildi):**
+  - **Gövde eğimi** (midHip-neck hattının dikeyden sapması) — yeni bulguya göre diz fleksiyonu kadar
+    güvenilir, belki daha fazla; eşit öncelikle ele alınacak
+  - Diz fleksiyon açısı (hip-knee-ankle) — ama tek yönlü bir "düşüş" beklentisi yerine, oyuncuya özgü
+    trend olarak ele alınacak (literatür tutarsızlığı nedeniyle)
+  - Yer temas süresi — forefoot/heel ayrımı yapılarak (basit "artış" değil, yeniden dağılım izlenecek)
+  - Adım frekansı / adım uzunluğu değişimi
+- **Normalizasyon:** Her özellik oyuncunun **kendi maç-içi ortalamasına göre** göreli skora
+  çevrilecek (bireyselleştirme bulgusuna göre; popülasyon-geneli mutlak eşik kullanılmayacak)
 - **Analiz:** Within-player zaman trendi (cross-player değil — 2 maçlık veride cross-player genelleme
   daha da zayıf)
 - **Çıktı:** Yorumlanabilir "pose yorgunluk skoru" — aynı zamanda Bileşen 1'in simülasyon kalitesini
@@ -357,8 +465,8 @@ burada MPJPE'nin kendisi değil, **downstream kullanım amacına uygunluk** devr
   karşılaştırılabilir)
 
 ### Faz 3b — Savunma metrikleriyle ilişkilendirme ve 20 maça genelleme
-- **Girdi:** Faz 2b çıktısı (20 maç simüle pose/hareket özellikleri) + Faz 3a pose skoru (2 maç,
-  referans) + `dynamic_events.csv` (pressing/recovery_press/counter_press) + `phases_of_play.csv`
+- **Girdi:** Faz 2b Teknik 4 çıktısı (20 maç simüle pose/hareket özellikleri) + Faz 3a pose skoru
+  (2 maç, referans) + `dynamic_events.csv` (pressing/recovery_press/counter_press) + `phases_of_play.csv`
   (team_out_of_possession width/length)
 - **İşler:**
   - 2 pose-maçında, pose yorgunluk skoru ile (a) tracking-only/simüle-pose özellikleri ve (b)
@@ -366,12 +474,19 @@ burada MPJPE'nin kendisi değil, **downstream kullanım amacına uygunluk** devr
   - En güçlü korelasyonu veren özelliği "yorgunluk proxy'si" seç
   - Proxy'yi 20 maça uygula, oyuncu bazlı zaman serisi **"savunma yorgunluğu" eğrisi** üret
 - **Çıktı:** 20 maç × oyuncu × zaman bazlı savunma-yorgunluk proxy eğrisi + limitasyon notu
+- **Dürüstlük notu (2024+ bulgulara göre):** Bu ilişki literatürde henüz kurulmamış bir alan —
+  sonuçlar "keşif/vaka çalışması" olarak sunulmalı, kurulu bir benchmark'a karşı doğrulanmış gibi değil.
 
 ### Faz 4 — Değişim (substitution) zamanlamasıyla karşılaştırma
 - **Girdi:** Faz 3b eğrileri + `match.json`'dan gerçek sub zamanları
 - **Analiz:** Gerçek sub anındaki skor seviyesi, benzer dakikadaki sub olmayan oyunculara göre nasıl?
   Basit eşik/anomali tabanlı öneri mantığı kurulabilir mi?
-- **Çıktı:** Vaka analizleri + açık limitasyon tartışması — **"karar destek sinyali"** olarak sunulacak
+- **Beklenti ayarı (2024+ bulgulara göre):** Gerçek substitution'ların çoğu (~%72) taktiksel, yorgunluk
+  dışı nedenlerle yapılıyor — modelin "doğru" sub anlarını yüksek isabetle tahmin etmesi beklenmemeli.
+  İyi kaynaklı bir 2026 takip çalışması bile zayıf tahmin performansı (R²=0.17) elde etmiş; bizim
+  hedefimiz de benzer şekilde mütevazı olmalı.
+- **Çıktı:** Vaka analizleri + açık limitasyon tartışması — **"karar destek sinyali"** olarak sunulacak,
+  kesin tahmin olarak değil
 
 ---
 
@@ -398,34 +513,41 @@ burada MPJPE'nin kendisi değil, **downstream kullanım amacına uygunluk** devr
 - Bölge seçimi (Europe vs USA) ne zaman netleşecek?
 - Faz 3'teki "transfer" için basit korelasyon mu, hafif regresyon modeli mi kullanılacak?
 - Final README'de hangi 2 görsel/tablo seçilecek (savunma heatmap + oyuncu zaman serisi öncelikli aday)?
-- ~~Hangi teknik production'a alınacak?~~ **Çözüldü:** Teknik 1 (Motion Matching) — küçük-örneklemde
-  MPJPE'de daha kötü görünse de, tam-ölçek (18 maç) testinde Teknik 2/3'ün diz fleksiyon varyansını
-  (Faz 3'ün ana girdisi) neredeyse yok ettiği görüldü (bkz. Faz 2b). Faz 3a/3b'ye Teknik 1'in
-  çıktısıyla devam edilecek.
-- **Yeni soru:** Faz 2b raporuna diz açısı std/IQR/p5 gibi dağılım-şekli metrikleri eklenmeli mi
-  (şu an sadece medyan + %-aralık kontrolü var, bu yüzden sorun ilk koşuda gözden kaçmıştı)?
+- ~~Hangi teknik production'a alınacak?~~ **Çözüldü:** Teknik 4 (adaptif hibrit,
+  `speed_z_threshold=0.1`) — 18 maçlık tam-ölçek sonuçta hem Teknik 1'den ~%16 düşük MPJPE hem de
+  gerçek derin-fleksiyonun ~%78'ini koruduğu doğrulandı (bkz. Faz 2b). Faz 3a/3b'ye bu teknikle
+  devam edilecek.
+- **Yeni soru:** Teknik 4'ün diz açısı medyanının (151°) beklenenden yüksek çıkması (Teknik 1:
+  139°) — hıza göre dilimlenmiş bir analizle (düşük/orta/yüksek hız) bu kaymanın sadece düşük-hız
+  frame'lerinden mi geldiği, yüksek-hız/sprint dilimlerinde Teknik 1'e yakın mı kaldığı Faz 3a'da
+  erken kontrol edilmeli.
+- ~~Faz 2b raporuna diz açısı std/IQR/p5 gibi dağılım-şekli metrikleri eklenmeli mi?~~ **Çözüldü:**
+  `compute_faz2b` artık `knee_angle_std_deg`, `knee_angle_iqr_deg`, `deep_flexion_lt100deg_pct`
+  kolonlarını da üretiyor — Teknik 4'ün yukarıdaki doğrulaması bu sayede yapılabildi.
 
-## Çalıştırma Sırası (Sıfırdan — tamamlandı, 2026-10-07)
+## Çalıştırma Sırası (Sıfırdan — tamamlandı, 2026-10-07 ilk koşu + 2026-10-09 Teknik 4 eklentisi)
 
 Aşağıdaki sıra kullanıcı tarafından baştan sona çalıştırıldı, sonuçlar bu dosyaya işlendi
-(bkz. Faz 2a.2 ve Faz 2b). Temiz bir ortamda yeniden üretmek için:
+(bkz. Faz 2a.2, Faz 2a.3, Faz 2b). `apply_pose_simulation.py` ve `compare_techniques.py` artık
+dosya-varsa-atla mantığına sahip — Teknik 1-3 zaten üretilmişse yeniden çalıştırmak saniyeler
+sürer, sadece eksik teknik hesaplanır. Temiz bir ortamda sıfırdan üretmek için:
 
 ```
 python -m src.data_loading all              # Faz 1 — 20 maç, ~3-4dk
 python -m src.pose_loading 1925299           # Faz 2a hazırlık — ~3.5dk
 python -m src.pose_loading 1996435           # Faz 2a hazırlık — ~3.5dk
-python -m src.apply_pose_simulation          # Faz 2b — 3 teknik x 18 maç, RF eğitimi dahil ~15-20dk
-python -m src.compare_techniques             # 3 teknik küçük-örneklem karşılaştırma — ~27dk
-python -m src.report_faz2                    # Teknik 1 derin metrikler + 3 tekniğin Faz2b kontrolü — ~15dk
+python -m src.apply_pose_simulation          # Faz 2b — 4 teknik x 18 maç, RF eğitimi dahil ~15-20dk
+python -m src.compare_techniques             # 4 teknik küçük-örneklem karşılaştırma — zaten üretilmiş teknikler atlanır (~1dk ilk 3'ü atlayarak, ~28dk sıfırdan)
+python -m src.report_faz2                    # Teknik 1 derin metrikler + 4 tekniğin Faz2b kontrolü — ~15dk
 ```
 
 **Çıktı konumları:**
 - `data/processed/{match_id}_player_frames.parquet` — Faz 1 (20 dosya)
 - `data/processed/{match_id}_pose_wide.parquet` — Faz 2a hazırlık (2 dosya)
-- `data/processed/pose_simulated/{teknik_adı}/{match_id}_pose_simulated.parquet` — Faz 2b, **her teknik ayrı klasörde** (3×18 dosya)
+- `data/processed/pose_simulated/{teknik_adı}/{match_id}_pose_simulated.parquet` — Faz 2b, **her teknik ayrı klasörde** (4×18 dosya)
 - `reports/technique_comparison/{teknik_adı}/` — her tekniğin küçük-örneklem sonucu (`frame_errors_*.csv`,
   `summary.csv`, `sonuclar.xlsx`) + tam-ölçek Faz2b kontrolü (`faz2b_full_scale_sanity_check.csv/.xlsx`)
-- `reports/technique_comparison/teknik_karsilastirma_ozeti.csv` — 3 tekniğin yan yana özeti
+- `reports/technique_comparison/teknik_karsilastirma_ozeti.csv` — 4 tekniğin yan yana özeti
 - `reports/faz2_motion_matching_detayli_rapor.xlsx` — Teknik 1'in derin metrik raporu (bone/foot-skating/diversity)
 
 `report_faz2.py`'ın rolü **değişmedi, genişledi**: Faz 2a'nın derin metrik bataryasını (bone

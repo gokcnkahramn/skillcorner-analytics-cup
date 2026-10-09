@@ -113,10 +113,14 @@ def compute_faz2b(technique: str) -> pd.DataFrame:
         df = pd.read_parquet(path)
         knee_l = _knee_angle(df, "l")
         knee_r = _knee_angle(df, "r")
+        knee_all = np.concatenate([knee_l, knee_r])
         rows.append({
             "match_id": mid,
             "n_rows": len(df),
-            "knee_angle_median_deg": np.nanmedian(np.concatenate([knee_l, knee_r])),
+            "knee_angle_median_deg": np.nanmedian(knee_all),
+            "knee_angle_std_deg": np.nanstd(knee_all),
+            "knee_angle_iqr_deg": np.nanpercentile(knee_all, 75) - np.nanpercentile(knee_all, 25),
+            "deep_flexion_lt100deg_pct": 100 * np.nanmean(knee_all < 100),
             "knee_angle_in_range_pct": (
                 ((knee_l >= 10) & (knee_l <= 180)).mean()
                 + ((knee_r >= 10) & (knee_r <= 180)).mean()
