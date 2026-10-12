@@ -1,15 +1,16 @@
-"""Faz 2a doğrulama: bir maçtan öğrenilen motion-matching kütüphanesini,
-diğer maçın GERÇEK pose'u bilinmiyormuş gibi davranarak test eder (cross-match).
+"""Phase 2a validation: tests the motion-matching library learned from one
+match by treating the OTHER match's REAL pose as if it were unknown
+(cross-match evaluation).
 
-Tek bir MAE yerine, literatürden gelen 4 farklı test açısı kullanılıyor
-(bkz. pose_metrics.py docstring'i):
-1. MPJPE (cm) — ham pozisyon hatası, SkillCorner'ın kendi p90_mae_cm'iyle
-   karşılaştırılıyor.
-2. PA-MPJPE (cm) — Procrustes hizalı, "saf poz şekli" hatası.
-3. Kemik uzunluğu tutarlılığı — motion matching'in başka bir oyuncudan kare
-   "ödünç alma" riskini ortaya çıkarır.
-4. Ayak kayması oranı + kütüphane çeşitliliği — ayrı, ardışık-segment tabanlı
-   bir örneklemle ölçülüyor (bunlar zamansal sürekliliğe ihtiyaç duyar).
+Instead of a single MAE, 4 different test angles from the literature are
+used (see the pose_metrics.py docstring):
+1. MPJPE (cm) — raw position error, compared against SkillCorner's own
+   p90_mae_cm.
+2. PA-MPJPE (cm) — Procrustes-aligned, "pure pose shape" error.
+3. Bone length consistency — reveals the risk of motion matching "borrowing"
+   a frame from a different player.
+4. Foot skating ratio + library diversity — measured on a separate,
+   sequential-segment-based sample (these need temporal continuity).
 """
 
 from __future__ import annotations
@@ -116,7 +117,7 @@ def evaluate_sequential(
     train_match_id: int, test_match_id: int, n_segments: int = 50,
     segment_len: int = 100, seed: int = 0,
 ) -> dict:
-    """Ayak kayması + kütüphane çeşitliliği için ardışık segment örneklemi."""
+    """Sequential segment sample for foot skating + library diversity."""
     lib = build_motion_library(train_match_id)
 
     test_df = load_pose_wide(test_match_id)
@@ -172,7 +173,7 @@ def evaluate_sequential(
         all_skate_l.append(foot_skating_ratio(np.array(pred_ankle_l), fps=25))
         all_skate_r.append(foot_skating_ratio(np.array(pred_ankle_r), fps=25))
 
-        # gerçek pose için de aynı segmentte (karşılaştırma referansı)
+        # same segment for the real pose too (comparison reference)
         real_ankle_l = seg[["lAnkle_x", "lAnkle_y", "lAnkle_z"]].to_numpy()
         real_ankle_r = seg[["rAnkle_x", "rAnkle_y", "rAnkle_z"]].to_numpy()
         real_skate_l_list.append(foot_skating_ratio(real_ankle_l, fps=25))
@@ -194,15 +195,15 @@ if __name__ == "__main__":
         r = evaluate_single_frame(train_id, test_id)
         print(r["per_joint"].to_string(index=False))
         print()
-        print(f"Genel MPJPE: {r['overall_mpjpe_cm']:.2f} cm")
-        print(f"Genel PA-MPJPE (poz şekli, hizalanmış): {r['overall_pa_mpjpe_cm']:.2f} cm")
-        print(f"SkillCorner kendi p90_mae_cm ortalaması: {r['overall_skillcorner_p90_cm']:.2f} cm")
+        print(f"Overall MPJPE: {r['overall_mpjpe_cm']:.2f} cm")
+        print(f"Overall PA-MPJPE (pose shape, aligned): {r['overall_pa_mpjpe_cm']:.2f} cm")
+        print(f"SkillCorner's own p90_mae_cm average: {r['overall_skillcorner_p90_cm']:.2f} cm")
         print()
-        print("Kemik uzunluğu tutarlılığı (pred_std/real_std ~1 ideal, >>1 kötü):")
+        print("Bone length consistency (pred_std/real_std ~1 is ideal, >>1 is bad):")
         print(r["bone_consistency"].to_string(index=False))
         print()
 
         seq = evaluate_sequential(train_id, test_id)
-        print(f"Simüle ayak kayması oranı: {seq['sim_foot_skating_ratio']:.3f}")
-        print(f"Kütüphane kullanım istatistikleri: {seq['library_usage']}")
+        print(f"Simulated foot skating ratio: {seq['sim_foot_skating_ratio']:.3f}")
+        print(f"Library usage stats: {seq['library_usage']}")
         print()

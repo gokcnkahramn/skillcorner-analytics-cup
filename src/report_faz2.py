@@ -1,11 +1,11 @@
-"""Faz 2 (Bileşen 1: tracking -> pose simülasyonu) için tüm başarı
-metriklerini tek komutla çalıştırıp özetleyen rapor.
+"""Report that runs and summarizes all success metrics for Phase 2
+(Component 1: tracking -> pose simulation) with a single command.
 
-Çalıştırma:
+Run:
     python -m src.report_faz2
 
-Çıktı: konsola özet + data/opendata/../reports/ altına grafikli bir Excel
-raporu (src/export_excel_report.py).
+Output: a console summary + a chart-enabled Excel report under
+data/opendata/../reports/ (src/export_excel_report.py).
 """
 
 from __future__ import annotations
@@ -46,23 +46,23 @@ def section(title: str) -> None:
 
 
 def compute_faz2a() -> dict:
-    """Faz 2a metriklerini hesaplar (print etmeden) — hem konsol hem Excel
-    çıktısı bu tek sonuçtan üretilir."""
+    """Computes Phase 2a metrics (without printing) — both the console and
+    Excel output are generated from this single result."""
     per_direction = []
     for train_id, test_id in [(1925299, 1996435), (1996435, 1925299)]:
         r = evaluate_single_frame(train_id, test_id, sample_n=20_000)
         seq = evaluate_sequential(train_id, test_id, n_segments=50, segment_len=100)
         ratio = r["overall_mpjpe_cm"] / r["overall_skillcorner_p90_cm"]
         per_direction.append({
-            "yön": f"{train_id}->{test_id}",
+            "direction": f"{train_id}->{test_id}",
             "per_joint": r["per_joint"],
             "bone_consistency": r["bone_consistency"],
             "mpjpe_cm": r["overall_mpjpe_cm"],
             "pa_mpjpe_cm": r["overall_pa_mpjpe_cm"],
             "skillcorner_p90_cm": r["overall_skillcorner_p90_cm"],
-            "oran": ratio,
-            "ayak_kaymasi_sim": seq["sim_foot_skating_ratio"],
-            "ayak_kaymasi_gercek": seq["real_foot_skating_ratio"],
+            "ratio": ratio,
+            "foot_skating_sim": seq["sim_foot_skating_ratio"],
+            "foot_skating_real": seq["real_foot_skating_ratio"],
             "library_usage": seq["library_usage"],
         })
 
@@ -74,25 +74,25 @@ def compute_faz2a() -> dict:
 
 
 def print_faz2a(data: dict) -> None:
-    section("FAZ 2a — Çapraz-maç doğrulama (motion matching, Bileşen 1)")
+    section("PHASE 2a — Cross-match validation (motion matching, Component 1)")
     for d in data["per_direction"]:
-        print(f"\n--- {d['yön']} ---")
-        print(f"  MPJPE (ham pozisyon hatası):         {d['mpjpe_cm']:6.2f} cm")
-        print(f"  PA-MPJPE (poz şekli, hizalanmış):     {d['pa_mpjpe_cm']:6.2f} cm")
-        print(f"  SkillCorner kendi p90_mae_cm ort.:    {d['skillcorner_p90_cm']:6.2f} cm")
-        print(f"  Oran (MPJPE / SkillCorner p90):        {d['oran']:6.2f}x")
+        print(f"\n--- {d['direction']} ---")
+        print(f"  MPJPE (raw position error):            {d['mpjpe_cm']:6.2f} cm")
+        print(f"  PA-MPJPE (pose shape, aligned):         {d['pa_mpjpe_cm']:6.2f} cm")
+        print(f"  SkillCorner's own p90_mae_cm avg:       {d['skillcorner_p90_cm']:6.2f} cm")
+        print(f"  Ratio (MPJPE / SkillCorner p90):        {d['ratio']:6.2f}x")
         bc = d["bone_consistency"]
-        print(f"  Kemik uzunluğu (pred/real std oranı, ~1 ideal): "
-              f"{bc['pred_std_vs_real_std'].mean():.2f} (ort., 4 kemik)")
+        print(f"  Bone length (pred/real std ratio, ~1 ideal): "
+              f"{bc['pred_std_vs_real_std'].mean():.2f} (avg, 4 bones)")
         bone_bias = (bc["pred_mean_cm"] - bc["real_mean_cm"]).abs().mean()
-        print(f"  Kemik uzunluğu sistematik sapma:      {bone_bias:.2f} cm (ort. |fark|)")
-        print(f"  Ayak kayması oranı (simüle):          {d['ayak_kaymasi_sim']:.3f}")
-        print(f"  Ayak kayması oranı (gerçek, referans): {d['ayak_kaymasi_gercek']:.3f}")
+        print(f"  Bone length systematic bias:            {bone_bias:.2f} cm (avg |diff|)")
+        print(f"  Foot skating ratio (simulated):         {d['foot_skating_sim']:.3f}")
+        print(f"  Foot skating ratio (real, reference):   {d['foot_skating_real']:.3f}")
         u = d["library_usage"]
-        print(f"  Kütüphane çeşitliliği: {u['n_unique_used']}/{u['n_queries']} "
-              f"benzersiz kare (normalize entropi: {u['normalized_entropy']:.3f})")
+        print(f"  Library diversity: {u['n_unique_used']}/{u['n_queries']} "
+              f"unique frames (normalized entropy: {u['normalized_entropy']:.3f})")
 
-    print("\n--- Özet tablo (iki yön) ---")
+    print("\n--- Summary table (both directions) ---")
     print(data["summary_df"].to_string(index=False))
 
 
@@ -131,36 +131,37 @@ def compute_faz2b(technique: str) -> pd.DataFrame:
 
 
 def print_faz2b(technique: str, summary: pd.DataFrame, n_targets: int) -> None:
-    section(f"FAZ 2b — 18 maça genelleme: mantık/tutarlılık kontrolü [{technique}]")
+    section(f"PHASE 2b — Generalization to 18 matches: sanity/consistency check [{technique}]")
     missing = n_targets - len(summary)
-    print(f"Hedef maç sayısı: {n_targets}, eksik dosya: {missing}")
+    print(f"Target match count: {n_targets}, missing files: {missing}")
     if len(summary) == 0:
-        print("Bu teknik için henüz data/processed/pose_simulated/ altında üretilmiş veri yok "
-              "— önce `python -m src.apply_pose_simulation` çalıştırılmalı.")
+        print("No data has been generated for this technique under "
+              "data/processed/pose_simulated/ yet — run "
+              "`python -m src.apply_pose_simulation` first.")
         return
-    print(f"\n{len(summary)} maç kontrol edildi, toplam {summary['n_rows'].sum():,} satır")
+    print(f"\nChecked {len(summary)} matches, {summary['n_rows'].sum():,} total rows")
     print(summary.to_string(index=False))
     plausible = (summary["knee_angle_in_range_pct"] > 99).all()
-    print(f"\nTüm maçlarda diz açısı fizyolojik aralıkta (>%99 satır 10-180°): "
-          f"{'EVET' if plausible else 'HAYIR — kontrol et'}")
+    print(f"\nKnee angle within physiological range in all matches (>99% rows 10-180°): "
+          f"{'YES' if plausible else 'NO — needs review'}")
 
 
 if __name__ == "__main__":
-    from src.export_excel_report import write_faz2b_only_report, write_report
+    from src.export_excel_report import write_phase2b_only_report, write_report
 
     t0 = time.time()
     targets_n = len([m for m in all_match_ids() if m not in POSE_MATCH_IDS])
 
-    # Faz 2a'nın derin metrik bataryası (MPJPE/PA-MPJPE/kemik/ayak kayması/çeşitlilik)
-    # sadece Teknik 1 (motion matching) için hesaplanıyor — Teknik 2/3'ün bu
-    # metriklerle karşılaştırması için src/compare_techniques.py kullanılmalı.
+    # Phase 2a's deep metric battery (MPJPE/PA-MPJPE/bone/foot skating/diversity)
+    # is computed only for Technique 1 (motion matching) — use
+    # src/compare_techniques.py to compare Techniques 2/3 against these metrics.
     faz2a = compute_faz2a()
     print_faz2a(faz2a)
 
     techniques = available_techniques()
     if not techniques:
-        print("\n[UYARI] data/processed/pose_simulated/ altında hiçbir teknik verisi yok — "
-              "önce `python -m src.apply_pose_simulation` çalıştırılmalı.")
+        print("\n[WARNING] No technique data under data/processed/pose_simulated/ — "
+              "run `python -m src.apply_pose_simulation` first.")
 
     faz2b_by_technique: dict[str, pd.DataFrame] = {}
     for tech in techniques:
@@ -172,17 +173,17 @@ if __name__ == "__main__":
         out_dir.mkdir(parents=True, exist_ok=True)
         summary.to_csv(out_dir / "faz2b_full_scale_sanity_check.csv", index=False)
         if len(summary):
-            xlsx_path = write_faz2b_only_report(
+            xlsx_path = write_phase2b_only_report(
                 tech, summary, out_dir / "faz2b_full_scale_sanity_check.xlsx"
             )
             print(f"  -> {xlsx_path}")
 
-    print(f"\nToplam süre: {time.time() - t0:.1f}s")
+    print(f"\nTotal time: {time.time() - t0:.1f}s")
 
-    # Teknik 1'in tam raporu (Faz2a derin metrikler + kendi Faz2b'si), geriye
-    # dönük uyumluluk için tek bir birleşik Excel'de de tutuluyor.
-    out_path = ROOT / "reports" / "faz2_motion_matching_detayli_rapor.xlsx"
+    # Technique 1's full report (Phase2a deep metrics + its own Phase2b) is
+    # also kept in a single combined Excel file for backward compatibility.
+    out_path = ROOT / "reports" / "faz2_motion_matching_detailed_report.xlsx"
     tech1_faz2b = faz2b_by_technique.get("1_motion_matching", pd.DataFrame())
     if len(tech1_faz2b):
         write_report(faz2a, tech1_faz2b, out_path)
-        print(f"Birleşik rapor (Teknik 1): {out_path}")
+        print(f"Combined report (Technique 1): {out_path}")

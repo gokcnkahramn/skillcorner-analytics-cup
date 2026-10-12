@@ -1,16 +1,17 @@
-"""2024+ literatüründen istatistiksel doğrulama katmanı (teknikten bağımsız).
+"""Statistical validation layer from the 2024+ literature (technique-agnostic).
 
-Kaynak: reports/2024 pose simülasyon teknikleri.md — "2 maçlık ground-truth'u
-istatistiksel olarak sağlam raporlamanın somut reçetesi" bölümü.
+Source: reports/2024 pose simulation techniques.md — "a concrete recipe for
+statistically sound reporting of 2-match ground truth" section.
 
-Seviye 1 — maç-içi hareketli blok bootstrap (MBB) + BCa %95 güven aralığı:
-ardışık frame'lerin hatası otokorelasyonlu olduğundan (hareket sürekliliği),
-naif i.i.d. bootstrap güven aralığını yapay olarak daraltır; blok bootstrap
-otokorelasyonu bloklar içinde koruyarak bunu düzeltir.
+Level 1 — within-match moving block bootstrap (MBB) + BCa 95% confidence
+interval: since consecutive frames' error is autocorrelated (movement
+continuity), a naive i.i.d. bootstrap would artificially narrow the
+confidence interval; the block bootstrap corrects this by preserving
+autocorrelation within blocks.
 
-Seviye 2 — k=2 meta-analiz: iki maç-yönü tahminini Hartung-Knapp-Sidik-Jonkman
-(HKSJ) düzeltmesiyle havuzlar, within/between varyansı ayrı raporlar
-(DerSimonian-Laird k=2'de dengesiz olduğu için kullanılmıyor).
+Level 2 — k=2 meta-analysis: pools the two match-direction estimates with
+the Hartung-Knapp-Sidik-Jonkman (HKSJ) correction, reporting within/between
+variance separately (DerSimonian-Laird isn't used since it's unreliable at k=2).
 """
 
 from __future__ import annotations
@@ -34,13 +35,13 @@ def moving_block_bootstrap_bca(
     values: np.ndarray, block_length: int = 50, n_boot: int = 2000,
     alpha: float = 0.05, seed: int = 0, statistic=np.mean,
 ) -> BootstrapResult:
-    """Ardışık (zaman sıralı) bir hata dizisi için blok-bootstrap BCa GA.
+    """Block-bootstrap BCa CI for a sequential (time-ordered) error array.
 
     Args:
-        values: zaman sırasına göre dizilmiş hata serisi (örn. frame bazlı MPJPE)
-        block_length: blok uzunluğu (frame) — otokorelasyon çözülme süresine göre
-        n_boot: bootstrap tekrar sayısı
-        statistic: örneklemden nokta istatistiği hesaplayan fonksiyon (varsayılan ortalama)
+        values: error series ordered by time (e.g. per-frame MPJPE)
+        block_length: block length (frames) — based on autocorrelation decay time
+        n_boot: number of bootstrap repetitions
+        statistic: function computing a point statistic from a sample (default: mean)
     """
     values = np.asarray(values)
     values = values[~np.isnan(values)]
@@ -55,11 +56,11 @@ def moving_block_bootstrap_bca(
         sample = np.concatenate([values[s:s + block_length] for s in starts])[:n]
         boot_stats[b] = statistic(sample)
 
-    # BCa düzeltme terimleri
+    # BCa correction terms
     z0 = stats.norm.ppf(np.mean(boot_stats < theta_hat))
     jack = np.array([
         statistic(np.delete(values, i)) for i in range(0, n, max(1, n // 500))
-    ])  # tam jackknife n milyonlarca satırda pahalı; alt-örneklenmiş jackknife ile a tahmini
+    ])  # full jackknife is expensive at n in the millions; a is estimated via subsampled jackknife
     jack_mean = jack.mean()
     num = ((jack_mean - jack) ** 3).sum()
     den = 6.0 * (((jack_mean - jack) ** 2).sum() ** 1.5)
@@ -86,16 +87,16 @@ class PooledResult:
 
 
 def hksj_pool_k2(fold_results: list[BootstrapResult]) -> PooledResult:
-    """k=2 (veya genel k) Hartung-Knapp-Sidik-Jonkman düzeltmeli havuzlama.
+    """k=2 (or general k) Hartung-Knapp-Sidik-Jonkman corrected pooling.
 
-    DerSimonian-Laird yerine kullanılıyor çünkü tau^2 tahmini k=2'de
-    güvenilmez (bkz. rapor). Her fold'un kendi bootstrap GA'sından
-    yaklaşık standart hatası çıkarılıp ters-varyans ağırlıklı ortalama
-    alınıyor, sonra HKSJ'nin t-dağılımı tabanlı geniş GA'sı uygulanıyor.
+    Used instead of DerSimonian-Laird because the tau^2 estimate is
+    unreliable at k=2 (see the report). An approximate standard error is
+    derived from each fold's own bootstrap CI and an inverse-variance
+    weighted average is taken, then HKSJ's wider t-distribution-based CI is applied.
     """
     k = len(fold_results)
     estimates = np.array([f.point_estimate for f in fold_results])
-    # GA genişliğinden yaklaşık SE (normal yaklaşım: GA ~ ±1.96*SE)
+    # approximate SE from CI width (normal approximation: CI ~ ±1.96*SE)
     ses = np.array([(f.ci_high - f.ci_low) / (2 * 1.96) for f in fold_results])
     weights = 1 / (ses ** 2)
 
@@ -124,22 +125,22 @@ def hksj_pool_k2(fold_results: list[BootstrapResult]) -> PooledResult:
 
 
 def format_report(name: str, folds: list[tuple[str, BootstrapResult]], pooled: PooledResult) -> str:
-    lines = [f"--- {name}: istatistiksel doğrulama (BCa blok-bootstrap + HKSJ k=2 havuzlama) ---"]
+    lines = [f"--- {name}: statistical validation (BCa block-bootstrap + HKSJ k=2 pooling) ---"]
     for label, f in folds:
         lines.append(
-            f"  {label}: {f.point_estimate:.2f} (%95 BCa GA [{f.ci_low:.2f}, {f.ci_high:.2f}], "
-            f"N={f.n_boot} bootstrap, blok={f.block_length} frame)"
+            f"  {label}: {f.point_estimate:.2f} (95% BCa CI [{f.ci_low:.2f}, {f.ci_high:.2f}], "
+            f"N={f.n_boot} bootstrap, block={f.block_length} frames)"
         )
     overlap = pooled.fold_cis[0][1] >= pooled.fold_cis[1][0] and pooled.fold_cis[1][1] >= pooled.fold_cis[0][0] \
         if len(pooled.fold_cis) == 2 else None
     lines.append(
-        f"  HKSJ havuzlanmış: {pooled.pooled_estimate:.2f} "
-        f"(%95 GA [{pooled.ci_low:.2f}, {pooled.ci_high:.2f}])"
+        f"  HKSJ pooled: {pooled.pooled_estimate:.2f} "
+        f"(95% CI [{pooled.ci_low:.2f}, {pooled.ci_high:.2f}])"
     )
     lines.append(
-        f"  İçinde-katman varyansı: {pooled.within_fold_variance:.3f}, "
-        f"katmanlar-arası varyans: {pooled.between_fold_variance:.3f}"
+        f"  Within-fold variance: {pooled.within_fold_variance:.3f}, "
+        f"between-fold variance: {pooled.between_fold_variance:.3f}"
     )
     if overlap is not None:
-        lines.append(f"  İki yönün GA'ları örtüşüyor mu: {'EVET (fark yok diyebiliriz)' if overlap else 'HAYIR (maça-özgü farklılık var)'}")
+        lines.append(f"  Do the two directions' CIs overlap: {'YES (we can say there is no difference)' if overlap else 'NO (match-specific difference exists)'}")
     return "\n".join(lines)

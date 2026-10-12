@@ -1,21 +1,21 @@
-"""Faz 2a için literatür-temelli çoklu doğrulama metrikleri.
+"""Literature-grounded multi-metric validation for Phase 2a.
 
-Tek bir MAE sayısı yerine, pose-tahmin ve hareket-sentezi literatüründe
-standart olan birkaç farklı test açısı kullanılıyor:
+Instead of a single MAE number, several different test angles standard in
+the pose-estimation and motion-synthesis literature are used:
 
-- MPJPE / PA-MPJPE: Human3.6M pose-tahmin benchmark'ının standardı
-  (Ionescu ve ark. — bkz. reports/Tracking pose yorgunluk literatürü.md,
-  AMASS/Human3.6M referansı). PA-MPJPE, Procrustes hizalamasıyla root/heading
-  seçimimizden bağımsız "saf poz şekli" hatasını ölçer.
-- Kemik uzunluğu tutarlılığı: motion matching'in farklı vücut ölçülerine sahip
-  bir oyuncudan kare "ödünç alma" riskini ortaya çıkarır — literatürde adı
-  konmamış ama yöntemin doğal bir zayıflık noktası.
-- Ayak kayması (foot skating) oranı: PFNN (Holden ve ark. 2017) ve Motion
-  Matching literatüründe hareket sentezinin fiziksel gerçekçiliğini ölçen
-  standart artefakt testi.
-- Kütüphane çeşitliliği: üretken modeller literatüründeki "diversity" fikrinin
-  basit hali — motion matching'in sürekli aynı birkaç kareyi mi döndürdüğünü
-  (mode collapse benzeri bir durum) kontrol eder.
+- MPJPE / PA-MPJPE: the standard for the Human3.6M pose-estimation benchmark
+  (Ionescu et al. — see reports/Tracking pose fatigue literature.md,
+  AMASS/Human3.6M reference). PA-MPJPE uses Procrustes alignment to measure
+  "pure pose shape" error, independent of our root/heading choice.
+- Bone length consistency: reveals the risk of motion matching "borrowing" a
+  frame from a player with different body proportions — not a named metric
+  in the literature, but a natural weak point of the method.
+- Foot skating ratio: the standard artifact test for physical realism of
+  motion synthesis in the PFNN (Holden et al. 2017) and Motion Matching
+  literature.
+- Library diversity: a simplified version of the "diversity" idea from the
+  generative-models literature — checks whether motion matching keeps
+  returning the same few frames (a mode-collapse-like situation).
 """
 
 from __future__ import annotations
@@ -24,8 +24,8 @@ import numpy as np
 
 
 def procrustes_align(pred: np.ndarray, real: np.ndarray) -> np.ndarray:
-    """Umeyama (1991): pred'i (ölçek+rotasyon+öteleme ile) real'e en iyi
-    hizalayan dönüşümü uygular. pred, real: (n_joints, 3)."""
+    """Umeyama (1991): applies the transform (scale+rotation+translation)
+    that best aligns pred to real. pred, real: (n_joints, 3)."""
     n = len(pred)
     mu_pred = pred.mean(axis=0)
     mu_real = real.mean(axis=0)
@@ -49,7 +49,7 @@ def procrustes_align(pred: np.ndarray, real: np.ndarray) -> np.ndarray:
 
 
 def mpjpe_cm(pred: np.ndarray, real: np.ndarray) -> np.ndarray:
-    """Her eklem için düz Öklid hatası (cm). pred, real: (n_joints, 3), metre."""
+    """Plain Euclidean error per joint (cm). pred, real: (n_joints, 3), meters."""
     return np.linalg.norm(pred - real, axis=-1) * 100
 
 
@@ -65,7 +65,7 @@ def pa_mpjpe_cm(pred: np.ndarray, real: np.ndarray) -> np.ndarray:
 
 
 def bone_length_cm(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """İki ekleme ait (n, 3) dizi arasındaki mesafe (cm) — 'kemik uzunluğu'."""
+    """Distance (cm) between (n, 3) arrays belonging to two joints — "bone length"."""
     return np.linalg.norm(a - b, axis=-1) * 100
 
 
@@ -73,11 +73,12 @@ def foot_skating_ratio(
     ankle_xyz: np.ndarray, fps: float, z_threshold_m: float = 0.08,
     disp_threshold_cm: float = 2.5,
 ) -> float:
-    """Ardışık frame'lerden oluşan (n, 3) bir ayak bileği dizisinde,
-    'yerde temas halindeyken yatay kayma' oranını hesaplar.
+    """Computes the "horizontal slide while in ground contact" ratio for a
+    (n, 3) ankle array made of consecutive frames.
 
-    PFNN / motion-matching literatüründeki standart ayak-kayması testi:
-    ayak bileği zemine yakınken (düşük z) yatay konum değişmemeli.
+    The standard foot-skating test from the PFNN / motion-matching
+    literature: the ankle's horizontal position shouldn't change while it's
+    near the ground (low z).
     """
     if len(ankle_xyz) < 2:
         return float("nan")
@@ -91,9 +92,9 @@ def foot_skating_ratio(
 
 
 def library_usage_stats(indices: np.ndarray, library_size: int) -> dict:
-    """Motion-matching sorgularının kütüphanenin ne kadarını kullandığını
-    ölçer — çok düşük bir oran, çeşitlilik eksikliğine (sürekli aynı birkaç
-    kareye dönme) işaret eder."""
+    """Measures how much of the library the motion-matching queries actually
+    used — a very low ratio indicates a lack of diversity (always returning
+    the same few frames)."""
     unique, counts = np.unique(indices, return_counts=True)
     probs = counts / counts.sum()
     entropy = -(probs * np.log(probs)).sum()

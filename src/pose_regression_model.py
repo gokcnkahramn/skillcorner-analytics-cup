@@ -1,20 +1,21 @@
-"""TEKNİK 3 — Öğrenilmiş regresyon (Random Forest), motion matching'in
-"kopyala" mantığı yerine parametrik bir fonksiyon öğrenir.
+"""TECHNIQUE 3 — Learned regression (Random Forest): learns a parametric
+function instead of motion matching's "copy" logic.
 
-Kaynak: reports/2024 pose simülasyon teknikleri.md — "Pseudo-label ince ayar /
-self-training" ailesi. Literatürdeki yöntemler (Suzuki ve ark. 2024,
-AthletePose3D) monoküler video varsayıyor; burada video yok, bu yüzden
-yöntem şu şekilde yeniden çerçevelendi: 2 etiketli (pose'lu) maçtan doğrudan
-(hareket özellikleri -> yerel poz) regresyonu öğrenip, 18 sadece-tracking
-maça bunu bir parametrik tahminci olarak uygulamak — AthletePose3D'nin
-"küçük spor-spesifik veriyle ince ayar, genel modelden daha iyi" bulgusunun
-sade bir yorumu (burada "ince ayar edilen genel model" yerine sıfırdan,
-küçük ama spor-spesifik bir regresör eğitiliyor).
+Source: reports/2024 pose simulation techniques.md — "pseudo-label
+fine-tuning / self-training" family. The literature's methods (Suzuki et al.
+2024, AthletePose3D) assume monocular video; there's no video here, so the
+method was reframed as: learn a direct (motion features -> local pose)
+regression from the 2 labeled (pose) matches, then apply it as a parametric
+estimator to the 18 tracking-only matches — a simplified interpretation of
+AthletePose3D's "fine-tuning with a small sport-specific dataset beats a
+general model" finding (here, instead of fine-tuning a general model, a
+small sport-specific regressor is trained from scratch).
 
-Random Forest seçildi çünkü: (a) çok-çıktılı (29*3=87 hedef) regresyonu
-nativen destekliyor, (b) motion matching gibi anlamsız ekstrapolasyon
-yapmak yerine ağaç yapısı sayesinde eğitim verisinin dışına fazla taşmıyor,
-(c) milyonlarca satırda (alt örneklemeyle) makul sürede eğitilebiliyor.
+Random Forest was chosen because: (a) it natively supports multi-output
+(29*3=87 targets) regression, (b) unlike motion matching, its tree structure
+keeps it from extrapolating meaninglessly outside the training data range,
+(c) it can be trained in a reasonable time on millions of rows (with
+subsampling).
 """
 
 from __future__ import annotations
@@ -47,11 +48,11 @@ def build_regression_model(
     n_estimators: int = 200,
     seed: int = 0,
 ) -> RegressionModel:
-    """2 (veya daha fazla) pose-maçından (özellik -> yerel poz) regresyonu öğrenir.
+    """Learns a (features -> local pose) regression from 2 (or more) pose matches.
 
-    max_train_rows: RF'nin makul sürede eğitilmesi için alt örnekleme —
-    motion-matching kütüphanesinin aksine, burada TÜM veriyi saklamaya
-    gerek yok, sadece genelleyen bir fonksiyon öğreniliyor.
+    max_train_rows: subsampling so the RF trains in a reasonable time —
+    unlike the motion-matching library, there's no need to keep ALL the data
+    here, just a generalizing function is learned.
     """
     if isinstance(match_ids, int):
         match_ids = [match_ids]
@@ -83,8 +84,8 @@ def build_regression_model(
 def query_pose_regression_batch(
     reg: RegressionModel, features_raw: np.ndarray, root_xy: np.ndarray, heading: np.ndarray,
 ) -> np.ndarray:
-    """query_pose_regression'ın vektörize hali — RF.predict() tüm satırları
-    tek seferde işler (bkz. pose_simulation.query_pose_batch)."""
+    """Vectorized version of query_pose_regression — RF.predict() processes
+    all rows at once (see pose_simulation.query_pose_batch)."""
     local_flat = reg.model.predict(features_raw)  # (N, 87)
     n = len(local_flat)
     local = local_flat.reshape(n, len(JOINTS), 3)
@@ -100,7 +101,7 @@ def query_pose_regression(
     reg: RegressionModel, speed: float, accel: float, turning_rate: float,
     phase: float | None, root_x: float, root_y: float, heading: float,
 ) -> np.ndarray:
-    """TEKNİK 3 sorgulama: RF'nin doğrudan tahmini (retrieval değil)."""
+    """TECHNIQUE 3 query: the RF's direct prediction (not retrieval)."""
     values = {"speed": speed, "accel": accel, "turning_rate": turning_rate}
     if "phase_sin" in reg.feature_cols:
         values["phase_sin"] = 0.0 if phase is None or np.isnan(phase) else np.sin(2 * np.pi * phase)

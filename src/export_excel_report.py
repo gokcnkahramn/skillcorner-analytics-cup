@@ -1,13 +1,14 @@
-"""Faz 2 sonuçlarını grafikli bir Excel workbook'una yazar.
+"""Writes Phase 2 results to a chart-enabled Excel workbook.
 
-Native openpyxl grafikleri kullanılıyor (resim değil) — Excel'de veriye
-tıklayıp inceleme/güncelleme mümkün.
+Uses native openpyxl charts (not images) — data in Excel can be clicked
+and inspected/updated directly.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, LineChart, Reference
@@ -19,7 +20,7 @@ HEADER_FONT = Font(bold=True)
 
 
 def _write_df(ws: Worksheet, df: pd.DataFrame, start_row: int = 1, start_col: int = 1) -> tuple[int, int]:
-    """DataFrame'i sheet'e yazar, (ilk_satir, son_satir) döner (başlık dahil)."""
+    """Writes a DataFrame to the sheet, returns (first_row, last_row) including header."""
     for r_idx, row in enumerate(dataframe_to_rows(df, index=False, header=True), start=start_row):
         for c_idx, value in enumerate(row, start=start_col):
             cell = ws.cell(row=r_idx, column=c_idx, value=value)
@@ -34,15 +35,15 @@ def _autosize(ws: Worksheet, n_cols: int, width: int = 16) -> None:
         ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = width
 
 
-def _faz2a_summary_sheet(wb: Workbook, summary_df: pd.DataFrame) -> None:
-    ws = wb.create_sheet("Faz2a Özet")
+def _phase2a_summary_sheet(wb: Workbook, summary_df: pd.DataFrame) -> None:
+    ws = wb.create_sheet("Phase2a Summary")
     start, end = _write_df(ws, summary_df)
     _autosize(ws, len(summary_df.columns))
 
     chart = BarChart()
-    chart.title = "Faz 2a: Hata Metrikleri (cm) — Yön Bazında"
+    chart.title = "Phase 2a: Error Metrics (cm) — by Direction"
     chart.y_axis.title = "cm"
-    chart.x_axis.title = "Doğrulama Yönü"
+    chart.x_axis.title = "Validation Direction"
 
     cols = {"mpjpe_cm": 2, "pa_mpjpe_cm": 3, "skillcorner_p90_cm": 4}
     for col_name, col_idx in cols.items():
@@ -54,9 +55,9 @@ def _faz2a_summary_sheet(wb: Workbook, summary_df: pd.DataFrame) -> None:
     ws.add_chart(chart, f"A{end + 3}")
 
     chart2 = BarChart()
-    chart2.title = "Faz 2a: Ayak Kayması Oranı — Simüle vs Gerçek"
-    chart2.y_axis.title = "oran (0-1)"
-    for col_name, col_idx in {"ayak_kaymasi_sim": 6, "ayak_kaymasi_gercek": 7}.items():
+    chart2.title = "Phase 2a: Foot Skating Ratio — Simulated vs Real"
+    chart2.y_axis.title = "ratio (0-1)"
+    for col_name, col_idx in {"foot_skating_sim": 6, "foot_skating_real": 7}.items():
         data = Reference(ws, min_col=col_idx, min_row=start, max_row=end)
         chart2.add_data(data, titles_from_data=True)
     chart2.set_categories(cats)
@@ -64,20 +65,20 @@ def _faz2a_summary_sheet(wb: Workbook, summary_df: pd.DataFrame) -> None:
     ws.add_chart(chart2, f"A{end + 25}")
 
 
-def _faz2a_joints_sheet(wb: Workbook, per_direction: list[dict]) -> None:
-    ws = wb.create_sheet("Faz2a Eklemler")
+def _phase2a_joints_sheet(wb: Workbook, per_direction: list[dict]) -> None:
+    ws = wb.create_sheet("Phase2a Joints")
 
     dfs = [d["per_joint"].set_index("joint") for d in per_direction]
     combined = sum(dfs) / len(dfs)
     combined = combined.reset_index().sort_values("mpjpe_cm")
-    combined.columns = ["joint", "mpjpe_cm_ort", "pa_mpjpe_cm_ort", "skillcorner_p90_cm_ort"]
+    combined.columns = ["joint", "mpjpe_cm_avg", "pa_mpjpe_cm_avg", "skillcorner_p90_cm_avg"]
 
     start, end = _write_df(ws, combined)
     _autosize(ws, len(combined.columns))
 
     chart = BarChart()
-    chart.type = "bar"  # yatay
-    chart.title = "Eklem Bazında Ortalama Hata (iki yönün ortalaması, cm)"
+    chart.type = "bar"  # horizontal
+    chart.title = "Average Error by Joint (mean of both directions, cm)"
     chart.y_axis.title = "cm"
     for col_idx in (2, 3, 4):
         data = Reference(ws, min_col=col_idx, min_row=start, max_row=end)
@@ -88,17 +89,17 @@ def _faz2a_joints_sheet(wb: Workbook, per_direction: list[dict]) -> None:
     ws.add_chart(chart, f"F{start}")
 
 
-def _faz2a_bones_sheet(wb: Workbook, per_direction: list[dict]) -> None:
-    ws = wb.create_sheet("Faz2a Kemikler")
+def _phase2a_bones_sheet(wb: Workbook, per_direction: list[dict]) -> None:
+    ws = wb.create_sheet("Phase2a Bones")
     row_cursor = 1
     chart_anchor_col = "H"
     for d in per_direction:
-        ws.cell(row=row_cursor, column=1, value=d["yön"]).font = HEADER_FONT
+        ws.cell(row=row_cursor, column=1, value=d["direction"]).font = HEADER_FONT
         row_cursor += 1
         start, end = _write_df(ws, d["bone_consistency"], start_row=row_cursor)
 
         chart = BarChart()
-        chart.title = f"Kemik Uzunluğu: Gerçek vs Simüle (cm) — {d['yön']}"
+        chart.title = f"Bone Length: Real vs Simulated (cm) — {d['direction']}"
         chart.y_axis.title = "cm"
         for col_idx in (2, 4):  # real_mean_cm, pred_mean_cm
             data = Reference(ws, min_col=col_idx, min_row=start, max_row=end)
@@ -112,16 +113,16 @@ def _faz2a_bones_sheet(wb: Workbook, per_direction: list[dict]) -> None:
     _autosize(ws, 6)
 
 
-def _faz2b_sheet(wb: Workbook, faz2b_summary: pd.DataFrame) -> None:
-    ws = wb.create_sheet("Faz2b Maçlar")
-    df = faz2b_summary.copy()
+def _phase2b_sheet(wb: Workbook, phase2b_summary: pd.DataFrame) -> None:
+    ws = wb.create_sheet("Phase2b Matches")
+    df = phase2b_summary.copy()
     df["match_id"] = df["match_id"].astype(str)
     start, end = _write_df(ws, df)
     _autosize(ws, len(df.columns))
 
     chart = LineChart()
-    chart.title = "Faz 2b: Diz Açısı Medyanı — Maç Bazında (tutarlılık kontrolü)"
-    chart.y_axis.title = "derece"
+    chart.title = "Phase 2b: Median Knee Angle — by Match (consistency check)"
+    chart.y_axis.title = "degrees"
     chart.x_axis.title = "match_id"
     data = Reference(ws, min_col=3, min_row=start, max_row=end)
     chart.add_data(data, titles_from_data=True)
@@ -133,8 +134,8 @@ def _faz2b_sheet(wb: Workbook, faz2b_summary: pd.DataFrame) -> None:
     ws.add_chart(chart, f"A{end + 3}")
 
     chart2 = BarChart()
-    chart2.title = "Faz 2b: Satır Sayısı — Maç Bazında"
-    chart2.y_axis.title = "satır sayısı"
+    chart2.title = "Phase 2b: Row Count — by Match"
+    chart2.y_axis.title = "row count"
     data2 = Reference(ws, min_col=2, min_row=start, max_row=end)
     chart2.add_data(data2, titles_from_data=True)
     chart2.set_categories(cats)
@@ -143,25 +144,23 @@ def _faz2b_sheet(wb: Workbook, faz2b_summary: pd.DataFrame) -> None:
 
 
 def write_technique_report(
-    name: str, summary_df: pd.DataFrame, raw_series: dict[str, dict[str, "np.ndarray"]],
+    name: str, summary_df: pd.DataFrame, raw_series: dict[str, dict[str, np.ndarray]],
     out_path: Path, n_bins: int = 150,
 ) -> Path:
-    """Tek bir pose-simülasyon tekniğinin (örn. motion matching / kernel-weighted
-    kNN / RF regresyon) sonuçlarını kendi Excel dosyasına yazar.
+    """Writes a single pose-simulation technique's (e.g. motion matching /
+    kernel-weighted kNN / RF regression) results to its own Excel file.
 
     raw_series: {"{train}->{test}": {"mpjpe": array, "pa_mpjpe": array}}
     """
-    import numpy as np
-
     wb = Workbook()
     wb.remove(wb.active)
 
-    ws = wb.create_sheet("Özet")
+    ws = wb.create_sheet("Summary")
     start, end = _write_df(ws, summary_df)
     _autosize(ws, len(summary_df.columns))
 
     chart = BarChart()
-    chart.title = f"{name}: MPJPE / PA-MPJPE Nokta Tahmini ve %95 BCa GA Sınırları (cm)"
+    chart.title = f"{name}: MPJPE / PA-MPJPE Point Estimate and 95% BCa CI Bounds (cm)"
     chart.y_axis.title = "cm"
     for col_name in ("mpjpe_ci_low", "mpjpe_point", "mpjpe_ci_high",
                      "pa_mpjpe_ci_low", "pa_mpjpe_point", "pa_mpjpe_ci_high"):
@@ -173,7 +172,7 @@ def write_technique_report(
     chart.width, chart.height = 22, 11
     ws.add_chart(chart, f"A{end + 3}")
 
-    ws2 = wb.create_sheet("Frame Serisi (binned)")
+    ws2 = wb.create_sheet("Frame Series (binned)")
     row_cursor = 1
     for label, series in raw_series.items():
         ws2.cell(row=row_cursor, column=1, value=label).font = HEADER_FONT
@@ -184,13 +183,13 @@ def write_technique_report(
         bins = np.array_split(np.arange(len(mpjpe)), n_bins)
         binned = pd.DataFrame({
             "bin": range(len(bins)),
-            "mpjpe_ort": [mpjpe[b].mean() for b in bins],
-            "pa_mpjpe_ort": [pa[b].mean() for b in bins],
+            "mpjpe_avg": [mpjpe[b].mean() for b in bins],
+            "pa_mpjpe_avg": [pa[b].mean() for b in bins],
         })
         start2, end2 = _write_df(ws2, binned, start_row=row_cursor)
 
         line = LineChart()
-        line.title = f"{label}: Frame Boyunca Hata Trendi ({n_bins} bin'e indirgenmiş)"
+        line.title = f"{label}: Error Trend Across Frames (reduced to {n_bins} bins)"
         line.y_axis.title = "cm"
         for col_idx in (2, 3):
             data = Reference(ws2, min_col=col_idx, min_row=start2, max_row=end2)
@@ -207,24 +206,24 @@ def write_technique_report(
     return out_path
 
 
-def write_faz2b_only_report(technique: str, faz2b_summary: pd.DataFrame, out_path: Path) -> Path:
-    """Tek bir tekniğin 18-maçlık genelleme (Faz 2b) mantık kontrolünü,
-    kendi Excel dosyasına yazar (bkz. _faz2b_sheet)."""
+def write_phase2b_only_report(technique: str, phase2b_summary: pd.DataFrame, out_path: Path) -> Path:
+    """Writes a single technique's 18-match generalization (Phase 2b) sanity
+    check to its own Excel file (see _phase2b_sheet)."""
     wb = Workbook()
     wb.remove(wb.active)
-    _faz2b_sheet(wb, faz2b_summary)
+    _phase2b_sheet(wb, phase2b_summary)
     wb.save(out_path)
     return out_path
 
 
-def write_report(faz2a: dict, faz2b_summary: pd.DataFrame, out_path: Path) -> Path:
+def write_report(phase2a: dict, phase2b_summary: pd.DataFrame, out_path: Path) -> Path:
     wb = Workbook()
-    wb.remove(wb.active)  # varsayılan boş sheet'i sil
+    wb.remove(wb.active)  # remove the default empty sheet
 
-    _faz2a_summary_sheet(wb, faz2a["summary_df"])
-    _faz2a_joints_sheet(wb, faz2a["per_direction"])
-    _faz2a_bones_sheet(wb, faz2a["per_direction"])
-    _faz2b_sheet(wb, faz2b_summary)
+    _phase2a_summary_sheet(wb, phase2a["summary_df"])
+    _phase2a_joints_sheet(wb, phase2a["per_direction"])
+    _phase2a_bones_sheet(wb, phase2a["per_direction"])
+    _phase2b_sheet(wb, phase2b_summary)
 
     wb.save(out_path)
     return out_path

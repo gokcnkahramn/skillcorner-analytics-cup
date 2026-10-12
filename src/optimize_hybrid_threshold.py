@@ -1,20 +1,21 @@
-"""Teknik 4 (adaptif hibrit) için speed_z_threshold parametresini optimize eder.
+"""Optimizes the speed_z_threshold parameter for Technique 4 (adaptive hybrid).
 
-İlk deneme (artık terk edildi): "dinamiklik" = ivme+dönüş-hızı büyüklüğü.
-Sonuç: eşik ne olursa olsun gerçek derin-fleksiyonun en fazla ~%55'i
-korunabiliyordu (platoya ulaşıyordu) — çünkü derin diz fleksiyonu ani ivme/
-dönüş anlarında değil, her koşu adımının normal salınım fazında (sabit hızda
-koşarken bile) oluşuyor.
+First attempt (now abandoned): "dynamism" = magnitude of acceleration +
+turning rate. Result: regardless of the threshold, at most ~55% of real deep
+flexion could be preserved (it plateaued) — because deep knee flexion doesn't
+occur at moments of sudden acceleration/turning, it occurs during every
+running stride's normal swing phase (even at constant speed).
 
-Şu anki kriter: ham HIZ. Yürüme/durma düşük hızda güvenle yumuşatılabilir,
-ama yüksek hızda (koşu/sprint, ivmeleniyor olsun olmasın) her adımda doğal
-fleksiyon döngüsü var. Bu kriterle gerçek fleksiyonun ~%85'i korunuyor, aynı
-zamanda MPJPE Teknik 1'den bile düşük çıkıyor — gerçek bir kazan-kazan.
+Current criterion: raw SPEED. Walking/standing can be safely smoothed at low
+speed, but at high speed (running/sprinting, whether accelerating or not)
+every stride has a natural flexion cycle. With this criterion, ~85% of real
+flexion is preserved, and MPJPE even comes out lower than Technique 1 — a
+genuine win-win.
 
-Seçim kuralı: gerçek pose'un derin-fleksiyon oranının en az %80'ini koruyan
-eşikler arasında, en düşük MPJPE'ye sahip olanı seç.
+Selection rule: among the thresholds preserving at least 80% of real pose's
+deep-flexion ratio, pick the one with the lowest MPJPE.
 
-Çalıştırma:
+Run:
     python -m src.optimize_hybrid_threshold
 """
 
@@ -39,9 +40,10 @@ from src.pose_simulation import (
     query_pose_kernel_weighted_batch,
 )
 
-# Not: Negatif eşikler denenmemeli — frac = z_speed/threshold formülü negatif
-# threshold'da işareti ters çeviriyor (yavaş frame'lere k=1, hızlı frame'lere
-# k=max veriyor, yani mantığın tam tersi). Bu yüzden sadece pozitif aralık test ediliyor.
+# Note: negative thresholds shouldn't be tried — the frac = z_speed/threshold
+# formula flips sign for a negative threshold (giving k=1 to slow frames and
+# k=max to fast frames, the exact opposite of the intended logic). So only
+# the positive range is tested.
 THRESHOLDS = [0.1, 0.25, 0.5, 0.75, 1.0]
 N_FRAMES = 8_000
 JOINT_IDX = {j: i for i, j in enumerate(JOINTS)}
@@ -69,8 +71,8 @@ def _mpjpe(pred: np.ndarray, real: np.ndarray) -> float:
 
 
 def run(train_id: int, test_id: int) -> pd.DataFrame:
-    # FEATURE_COLS_NO_PHASE — gerçek Faz 2b/üretim koşuluyla birebir aynı
-    # (hedef maçlarda gerçek faz bilgisi yok).
+    # FEATURE_COLS_NO_PHASE — identical to the real Phase 2b/production
+    # condition (target matches have no real phase info).
     lib = build_motion_library(train_id, feature_cols=FEATURE_COLS_NO_PHASE)
 
     df = load_pose_wide(test_id)
@@ -87,16 +89,16 @@ def run(train_id: int, test_id: int) -> pd.DataFrame:
 
     rows = []
     w1 = query_pose_batch(lib, feats, root, heading)
-    rows.append({"yöntem": "1_motion_matching (referans)", "speed_z_threshold": None,
+    rows.append({"method": "1_motion_matching (reference)", "speed_z_threshold": None,
                  "mpjpe_cm": _mpjpe(w1, real), "deep_flexion_pct": _deep_flexion_pct(w1)})
 
     w2 = query_pose_kernel_weighted_batch(lib, feats, root, heading, k=15, bandwidth=1.0)
-    rows.append({"yöntem": "2_kernel_knn (referans)", "speed_z_threshold": None,
+    rows.append({"method": "2_kernel_knn (reference)", "speed_z_threshold": None,
                  "mpjpe_cm": _mpjpe(w2, real), "deep_flexion_pct": _deep_flexion_pct(w2)})
 
     for th in THRESHOLDS:
         w4 = query_pose_adaptive_hybrid_batch(lib, feats, root, heading, k_min=1, k_max=15, speed_z_threshold=th)
-        rows.append({"yöntem": "4_adaptive_hybrid", "speed_z_threshold": th,
+        rows.append({"method": "4_adaptive_hybrid", "speed_z_threshold": th,
                      "mpjpe_cm": _mpjpe(w4, real), "deep_flexion_pct": _deep_flexion_pct(w4)})
 
     result = pd.DataFrame(rows)
@@ -113,18 +115,18 @@ if __name__ == "__main__":
         print(r.to_string(index=False))
         all_results.append(r)
 
-    print("\n=== İki yönün ortalaması (sadece hibrit satırları) ===")
+    print("\n=== Average of both directions (hybrid rows only) ===")
     combined = pd.concat(all_results)
-    hybrid = combined[combined["yöntem"] == "4_adaptive_hybrid"]
+    hybrid = combined[combined["method"] == "4_adaptive_hybrid"]
     avg = hybrid.groupby("speed_z_threshold")[["mpjpe_cm", "deep_flexion_pct_of_real"]].mean().reset_index()
     print(avg.to_string(index=False))
 
     candidates = avg[avg["deep_flexion_pct_of_real"] >= 80]
     if len(candidates):
         best = candidates.loc[candidates["mpjpe_cm"].idxmin()]
-        print(f"\nÖNERİLEN EŞİK: speed_z_threshold={best['speed_z_threshold']} "
-              f"(MPJPE={best['mpjpe_cm']:.2f}cm, gerçek derin-fleksiyonun %{best['deep_flexion_pct_of_real']:.1f}'ini koruyor)")
+        print(f"\nRECOMMENDED THRESHOLD: speed_z_threshold={best['speed_z_threshold']} "
+              f"(MPJPE={best['mpjpe_cm']:.2f}cm, preserves {best['deep_flexion_pct_of_real']:.1f}% of real deep flexion)")
     else:
         best = avg.loc[avg["deep_flexion_pct_of_real"].idxmax()]
-        print(f"\nHiçbir eşik %80 kriterini karşılamadı. En iyi derin-fleksiyon koruması: "
-              f"speed_z_threshold={best['speed_z_threshold']} (%{best['deep_flexion_pct_of_real']:.1f})")
+        print(f"\nNo threshold met the 80% criterion. Best deep-flexion preservation: "
+              f"speed_z_threshold={best['speed_z_threshold']} ({best['deep_flexion_pct_of_real']:.1f}%)")

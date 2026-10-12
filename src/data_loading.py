@@ -1,8 +1,8 @@
-"""Faz 1: match.json + tracking verisinden oyuncu x frame tablosu üretimi.
+"""Phase 1: builds a player x frame table from match.json + tracking data.
 
-Çıktı tablosu (bkz. build_player_frame_table): her satır bir oyuncunun bir
-tracking frame'indeki durumu. Bileşen 1 (pose simülasyonu) ve Bileşen 2
-(savunma/yorgunluk analizi) için ortak girdi budur.
+Output table (see build_player_frame_table): each row is one player's state
+at one tracking frame. This is the common input for Component 1 (pose
+simulation) and Component 2 (defense/fatigue analysis).
 """
 
 from __future__ import annotations
@@ -34,15 +34,16 @@ def load_match_json(match_id: int) -> dict[str, Any]:
 
 
 def player_pitch_sequences(match_json: dict[str, Any]) -> pd.DataFrame:
-    """Her oyuncunun sahada olduğu frame aralıklarını (period bazlı) çıkarır.
+    """Extracts each player's on-pitch frame ranges, per period.
 
-    match.json'daki players[].playing_time.sequences alanı bazı maçlarda yok;
-    her maçta tutarlı olarak var olan by_period alanı kullanılıyor (her period
-    için tek bir start_frame/end_frame aralığı — aynı period içinde çıkıp
-    tekrar girme durumunu ayırmaz, ama bu veri setinde nadir bir durum).
+    The players[].playing_time.sequences field in match.json is missing for
+    some matches; we use the by_period field instead, which is consistently
+    present in every match (one start_frame/end_frame range per period — this
+    doesn't separate leaving and re-entering within the same period, but
+    that's rare in this dataset).
 
     Returns:
-        Kolonlar: player_id, team_id, period, start_frame, end_frame
+        Columns: player_id, team_id, period, start_frame, end_frame
     """
     rows = []
     for player in match_json["players"]:
@@ -71,10 +72,10 @@ def iter_tracking_frames(match_id: int) -> Iterator[dict[str, Any]]:
 
 
 def load_tracking_long(match_id: int) -> pd.DataFrame:
-    """Tracking jsonl'ı oyuncu-frame bazlı uzun formata çevirir.
+    """Converts the tracking jsonl into a long player-frame format.
 
     Returns:
-        Kolonlar: frame, period, timestamp, player_id, x, y, is_detected,
+        Columns: frame, period, timestamp, player_id, x, y, is_detected,
         ball_x, ball_y.
     """
     rows = []
@@ -106,16 +107,16 @@ def load_tracking_long(match_id: int) -> pd.DataFrame:
 def _assign_on_pitch(
     tracking: pd.DataFrame, sequences: pd.DataFrame
 ) -> pd.DataFrame:
-    """Her (player_id, frame) satırına is_on_pitch, aktif sequence'in
-    start/end_frame'i (frames_to_substitution ve oyun-saati bazlı dakika
-    hesabı için) ekler.
+    """Adds is_on_pitch and the active sequence's start/end_frame to each
+    (player_id, frame) row (needed for frames_to_substitution and for
+    computing minutes from game-clock arithmetic).
 
-    Not: minutes_played_so_far'ı tracking SATIR SAYISINI sayarak değil,
-    frame aritmetiğiyle (oyun saati) hesaplamak gerekiyor — tracking
-    verisinde uzun duruşlarda (VAR, sakatlık vb.) tüm oyuncuların birden
-    kaybolduğu, oyun saatinin aktığı ama satırın olmadığı boşluklar var
-    (bu maçta ~22 dakikalık toplam boşluk tespit edildi). Satır sayımı
-    official minutes_played ile ~22 dakika fark yaratıyordu.
+    Note: minutes_played_so_far must be computed from frame arithmetic
+    (game clock), not by counting tracking ROW COUNT — during long stoppages
+    (VAR, injury, etc.) all players disappear from the tracking data at once,
+    so there are gaps where the game clock keeps running but no row exists
+    (one match showed ~22 minutes of total gap). Counting rows produced a
+    ~22-minute discrepancy vs. the official minutes_played.
     """
     tracking = tracking.sort_values(["player_id", "frame"]).reset_index(drop=True)
     tracking["is_on_pitch"] = False
@@ -165,10 +166,10 @@ def _assign_on_pitch(
 
 
 def _add_kinematics(tracking: pd.DataFrame) -> pd.DataFrame:
-    """Oyuncu bazlı hız (m/s) ve ivme (m/s^2) ekler.
+    """Adds per-player speed (m/s) and acceleration (m/s^2).
 
-    Sadece aynı period içinde ve ardışık frame'ler arasında hesaplanır;
-    period değişimi veya frame atlaması olan noktalarda NaN bırakılır.
+    Only computed within the same period and between consecutive frames;
+    left as NaN at period changes or frame gaps.
     """
     tracking = tracking.sort_values(["player_id", "frame"]).reset_index(drop=True)
     g = tracking.groupby("player_id", sort=False)
@@ -186,16 +187,16 @@ def _add_kinematics(tracking: pd.DataFrame) -> pd.DataFrame:
 
     tracking["speed_mps"] = speed
     accel = g["speed_mps"].diff()
-    # ivme için de ardışıklık şartı (bir önceki satırın da geçerli olması)
+    # same consecutiveness requirement for acceleration (previous row must also be valid)
     tracking["accel_mps2"] = (accel / dt).where(valid)
     return tracking
 
 
 def build_player_frame_table(match_id: int) -> pd.DataFrame:
-    """Faz 1 ana fonksiyonu: tek bir maç için oyuncu x frame tablosu üretir.
+    """Phase 1 main function: builds a player x frame table for a single match.
 
     Returns:
-        Kolonlar: match_id, frame, period, timestamp, player_id, team_id, x, y,
+        Columns: match_id, frame, period, timestamp, player_id, team_id, x, y,
         is_detected, ball_x, ball_y, is_on_pitch, frames_to_substitution,
         speed_mps, accel_mps2, minutes_played_so_far
     """

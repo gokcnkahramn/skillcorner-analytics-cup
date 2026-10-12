@@ -1,16 +1,18 @@
-"""3 pose-simülasyon tekniğini ortak bir metrik + istatistik bataryasıyla
-karşılaştırır, her tekniğin verisini ve sonucunu AYRI kaydeder.
+"""Compares pose-simulation techniques with a shared metric + statistics
+battery, saving each technique's data and results SEPARATELY.
 
-Teknikler (bkz. reports/2024 pose simülasyon teknikleri.md):
-1. Motion Matching (en yakın 1 komşu) — mevcut Faz 2a yöntemi
-2. Çekirdek-ağırlıklı k-NN regresyonu (Nadaraya-Watson, k=15)
-3. Öğrenilmiş regresyon (Random Forest)
+Techniques (see reports/2024 pose simulation techniques.md):
+1. Motion Matching (nearest 1 neighbor) — the original Phase 2a method
+2. Kernel-weighted k-NN regression (Nadaraya-Watson, k=15)
+3. Learned regression (Random Forest)
+4. Adaptive hybrid k-NN (speed-based k blending)
 
-Her teknik için: MPJPE + PA-MPJPE, SEQUENTIAL (ardışık, bootstrap-uyumlu)
-örneklemde hesaplanır; her maç-yönü için blok-bootstrap BCa %95 GA, iki yön
-HKSJ k=2 meta-analiziyle havuzlanır (src/stats_validation.py).
+For each technique: MPJPE + PA-MPJPE are computed on a SEQUENTIAL
+(bootstrap-compatible) sample; for each match-direction, a block-bootstrap
+BCa 95% CI is computed, and the two directions are pooled with HKSJ k=2
+meta-analysis (src/stats_validation.py).
 
-Çalıştırma:
+Run:
     python -m src.compare_techniques
 """
 
@@ -49,8 +51,9 @@ SEED = 0
 
 
 def _sequential_eval_sample(test_match_id: int, n_frames: int, seed: int = 0) -> pd.DataFrame:
-    """Bootstrap için ardışıklığı koruyan bir test örneklemi: uzun segmentleri
-    rastgele sırayla uç uca ekleyip n_frames'e ulaşır (her segment içi sıralı)."""
+    """A test sample that preserves sequential order for bootstrapping: long
+    segments are concatenated in random order until n_frames is reached
+    (each segment itself stays in order)."""
     df = load_pose_wide(test_match_id)
     df = add_kinematics_and_phase(df)
     valid = df[FEATURE_COLS_WITH_PHASE[:3] + ["heading"]].notna().all(axis=1)
@@ -79,7 +82,7 @@ def _real_pose_array(df: pd.DataFrame) -> np.ndarray:
 
 
 def _frame_mpjpe(pred: np.ndarray, real: np.ndarray) -> np.ndarray:
-    """(N, n_joints, 3), (N, n_joints, 3) -> (N,) frame-başı ortalama hata (cm)."""
+    """(N, n_joints, 3), (N, n_joints, 3) -> (N,) mean error per frame (cm)."""
     return np.linalg.norm(pred - real, axis=-1).mean(axis=-1) * 100
 
 
@@ -167,26 +170,26 @@ def run_technique(name: str, eval_fn) -> dict:
     out_dir = OUT_DIR / name
     summary_path = out_dir / "summary.csv"
     if summary_path.exists():
-        print(f"\n{'=' * 70}\nTEKNİK: {name} — zaten mevcut, atlanıyor ({summary_path})\n{'=' * 70}")
+        print(f"\n{'=' * 70}\nTECHNIQUE: {name} — already exists, skipping ({summary_path})\n{'=' * 70}")
         summary = pd.read_csv(summary_path)
-        # n_boot/block_length sadece görüntüleme amaçlı; gerçek değerler summary.csv'de
-        # tutulmuyor, orijinal çalıştırmadaki sabit konfigürasyon (bkz. aşağıdaki
-        # moving_block_bootstrap_bca çağrısı) varsayılıyor.
+        # n_boot/block_length are for display only; the actual values are not
+        # stored in summary.csv, so we assume the fixed configuration from
+        # the original run (see the moving_block_bootstrap_bca call below).
         fold_bca_mpjpe = [
-            (row["yön"], BootstrapResult(row["mpjpe_point"], row["mpjpe_ci_low"], row["mpjpe_ci_high"], 2000, 50))
+            (row["direction"], BootstrapResult(row["mpjpe_point"], row["mpjpe_ci_low"], row["mpjpe_ci_high"], 2000, 50))
             for _, row in summary.iterrows()
         ]
         fold_bca_pa = [
-            (row["yön"], BootstrapResult(row["pa_mpjpe_point"], row["pa_mpjpe_ci_low"], row["pa_mpjpe_ci_high"], 2000, 50))
+            (row["direction"], BootstrapResult(row["pa_mpjpe_point"], row["pa_mpjpe_ci_low"], row["pa_mpjpe_ci_high"], 2000, 50))
             for _, row in summary.iterrows()
         ]
         result = _build_result_dict(name, fold_bca_mpjpe, fold_bca_pa, summary)
-        print(format_report(f"{name} — MPJPE (önbellekten)", fold_bca_mpjpe, result["pooled_mpjpe"]))
+        print(format_report(f"{name} — MPJPE (from cache)", fold_bca_mpjpe, result["pooled_mpjpe"]))
         print()
-        print(format_report(f"{name} — PA-MPJPE (önbellekten)", fold_bca_pa, result["pooled_pa"]))
+        print(format_report(f"{name} — PA-MPJPE (from cache)", fold_bca_pa, result["pooled_pa"]))
         return result
 
-    print(f"\n{'=' * 70}\nTEKNİK: {name}\n{'=' * 70}")
+    print(f"\n{'=' * 70}\nTECHNIQUE: {name}\n{'=' * 70}")
     fold_bca_mpjpe, fold_bca_pa = [], []
     raw_series = {}
 
@@ -200,7 +203,7 @@ def run_technique(name: str, eval_fn) -> dict:
         bca_pa = moving_block_bootstrap_bca(pa_series, block_length=50, n_boot=2000, seed=SEED)
         fold_bca_mpjpe.append((label, bca_mpjpe))
         fold_bca_pa.append((label, bca_pa))
-        print(f"  {label} tamamlandı ({time.time() - t0:.1f}s): "
+        print(f"  {label} done ({time.time() - t0:.1f}s): "
               f"MPJPE={bca_mpjpe.point_estimate:.2f}cm, PA-MPJPE={bca_pa.point_estimate:.2f}cm")
 
     pooled_mpjpe = hksj_pool_k2([f for _, f in fold_bca_mpjpe])
@@ -211,28 +214,28 @@ def run_technique(name: str, eval_fn) -> dict:
     print()
     print(format_report(f"{name} — PA-MPJPE", fold_bca_pa, pooled_pa))
 
-    # Bu tekniğin verisini AYRI kaydet
+    # Save this technique's data SEPARATELY
     out_dir.mkdir(parents=True, exist_ok=True)
     for label, series in raw_series.items():
         pd.DataFrame(series).to_csv(out_dir / f"frame_errors_{label.replace('->', '_to_')}.csv", index=False)
 
     summary = pd.DataFrame([
         {
-            "yön": label,
+            "direction": label,
             "mpjpe_point": f.point_estimate, "mpjpe_ci_low": f.ci_low, "mpjpe_ci_high": f.ci_high,
         }
         for label, f in fold_bca_mpjpe
     ]).merge(
         pd.DataFrame([
-            {"yön": label, "pa_mpjpe_point": f.point_estimate,
+            {"direction": label, "pa_mpjpe_point": f.point_estimate,
              "pa_mpjpe_ci_low": f.ci_low, "pa_mpjpe_ci_high": f.ci_high}
             for label, f in fold_bca_pa
-        ]), on="yön",
+        ]), on="direction",
     )
     summary.to_csv(out_dir / "summary.csv", index=False)
 
-    xlsx_path = write_technique_report(name, summary, raw_series, out_dir / "sonuclar.xlsx")
-    print(f"  Excel raporu: {xlsx_path}")
+    xlsx_path = write_technique_report(name, summary, raw_series, out_dir / "results.xlsx")
+    print(f"  Excel report: {xlsx_path}")
 
     return _build_result_dict(name, fold_bca_mpjpe, fold_bca_pa, summary)
 
@@ -243,10 +246,10 @@ if __name__ == "__main__":
 
     results = [run_technique(name, fn) for name, fn in TECHNIQUES.items()]
 
-    print(f"\n{'=' * 70}\nTEKNİK KARŞILAŞTIRMA ÖZETİ (HKSJ havuzlanmış)\n{'=' * 70}")
+    print(f"\n{'=' * 70}\nTECHNIQUE COMPARISON SUMMARY (HKSJ pooled)\n{'=' * 70}")
     comparison = pd.DataFrame([
         {
-            "teknik": r["name"],
+            "technique": r["name"],
             "mpjpe_pooled": r["pooled_mpjpe"].pooled_estimate,
             "mpjpe_ci_low": r["pooled_mpjpe"].ci_low,
             "mpjpe_ci_high": r["pooled_mpjpe"].ci_high,
@@ -257,6 +260,6 @@ if __name__ == "__main__":
         for r in results
     ])
     print(comparison.to_string(index=False))
-    comparison.to_csv(OUT_DIR / "teknik_karsilastirma_ozeti.csv", index=False)
-    print(f"\nTüm çıktılar: {OUT_DIR}")
-    print(f"Toplam süre: {time.time() - t0:.1f}s")
+    comparison.to_csv(OUT_DIR / "technique_comparison_summary.csv", index=False)
+    print(f"\nAll outputs: {OUT_DIR}")
+    print(f"Total time: {time.time() - t0:.1f}s")

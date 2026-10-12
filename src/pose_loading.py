@@ -1,10 +1,10 @@
-"""Faz 2a: body pose ham verisini (data/opendata/data/bodypose/raw/{id}.jsonl)
-geniş (wide) formatlı, sadece gerçek joint içeren bir tabloya çevirir.
+"""Phase 2a: converts raw body pose data (data/opendata/data/bodypose/raw/{id}.jsonl)
+into a wide-format table containing only rows with real joints.
 
-Dosyalar büyük (~3.2GB/maç), bu yüzden tamamını pandas'a yüklemek yerine
-streaming parse + chunked parquet yazımı kullanılıyor. Sadece joints'i
-dolu olan satırlar tutuluyor (maçın ~üçte biri) — bu motion-matching
-kütüphanesi için zaten ihtiyacımız olan alt küme.
+Files are large (~3.2GB/match), so instead of loading everything into pandas
+we use streaming parse + chunked parquet writing. Only rows with populated
+joints are kept (~a third of the match) — this is already the subset we
+need for the motion-matching library.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ def _flatten_player(frame: int, period: int | None, player: dict[str, Any]) -> d
 
 
 def build_pose_wide_table(match_id: int, out_path: Path, chunk_size: int = 50_000) -> Path:
-    """Ham pose jsonl'ını okuyup sadece joint'i dolu satırları wide parquet'e yazar."""
+    """Reads the raw pose jsonl and writes only rows with populated joints to a wide parquet."""
     writer: pq.ParquetWriter | None = None
     buffer: list[dict[str, Any]] = []
     n_written = 0
@@ -96,7 +96,7 @@ def build_pose_wide_table(match_id: int, out_path: Path, chunk_size: int = 50_00
     flush()
     if writer is not None:
         writer.close()
-    print(f"{match_id}: {n_written} joint-dolu satır yazıldı -> {out_path}")
+    print(f"{match_id}: {n_written} rows with populated joints written -> {out_path}")
     return out_path
 
 
@@ -110,4 +110,4 @@ if __name__ == "__main__":
     match_id = int(sys.argv[1]) if len(sys.argv) > 1 else 1925299
     t0 = time.time()
     build_pose_wide_table(match_id, out_dir / f"{match_id}_pose_wide.parquet")
-    print(f"süre: {time.time() - t0:.1f}s")
+    print(f"time: {time.time() - t0:.1f}s")

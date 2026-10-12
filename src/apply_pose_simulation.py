@@ -1,18 +1,19 @@
-"""Faz 2b: her 3 pose-simülasyon tekniğini (bkz. compare_techniques.py),
-pose'u olmayan 18 maça uygulayıp simüle eklem pozisyonları üretir.
+"""Phase 2b: applies all 3(+1) pose-simulation techniques (see
+compare_techniques.py) to the 18 matches that have no pose data, producing
+simulated joint positions.
 
-Her teknik için AYRI klasöre yazılır:
-    data/processed/pose_simulated/{teknik_adı}/{match_id}_pose_simulated.parquet
+Each technique is written to its OWN folder:
+    data/processed/pose_simulated/{technique_name}/{match_id}_pose_simulated.parquet
 
-Sadece Faz 3'teki (savunma/yorgunluk) biyomekanik göstergeler için gereken
-11 eklem saklanıyor (29 değil) — disk/bellek maliyetini ~%60 azaltıyor:
-midHip/neck/nose (gövde-baş), lHip/rHip/lKnee/rKnee (diz fleksiyonu),
-lAnkle/rAnkle (yer teması), lShoulder/rShoulder (gövde eğimi).
+Only the 11 joints needed for the Phase 3 (defense/fatigue) biomechanical
+indicators are kept (not 29) — cuts disk/memory cost by ~60%: midHip/neck/
+nose (trunk/head), lHip/rHip/lKnee/rKnee (knee flexion), lAnkle/rAnkle
+(ground contact), lShoulder/rShoulder (trunk lean).
 
-Hedef maçta gerçek faz bilgisi olmadığı için FEATURE_COLS_NO_PHASE kullanılıyor
-(bkz. pose_simulation.py modül notu) — her 3 teknik için de geçerli.
+FEATURE_COLS_NO_PHASE is used because the target matches have no real phase
+info (see the module note in pose_simulation.py) — applies to all 3 techniques.
 
-Çalıştırma:
+Run:
     python -m src.apply_pose_simulation
 """
 
@@ -62,8 +63,9 @@ def all_match_ids() -> list[int]:
 
 
 def _add_heading_turning_rate(df: pd.DataFrame) -> pd.DataFrame:
-    """Faz 1 tablosuna (zaten speed_mps/accel_mps2 içeriyor) heading ve
-    turning_rate ekler — aynı ardışıklık/period kısıtlarıyla (10fps)."""
+    """Adds heading and turning_rate to the Phase 1 table (already has
+    speed_mps/accel_mps2) — under the same consecutiveness/period constraints
+    (10fps)."""
     df = df.sort_values(["player_id", "frame"]).reset_index(drop=True)
     g = df.groupby("player_id", sort=False)
 
@@ -106,8 +108,8 @@ def simulate_match(predict_batch: BatchPredictFn, match_id: int) -> pd.DataFrame
     return out
 
 
-# bkz. src/optimize_hybrid_threshold.py — grid-search sonucu seçildi (hız
-# z-skoru kriteri; ivme/dönüş-tabanlı ilk deneme yetersiz kalıp terk edildi)
+# see src/optimize_hybrid_threshold.py — chosen via grid search (speed
+# z-score criterion; the first accel/turning-based attempt was insufficient and abandoned)
 ADAPTIVE_SPEED_Z_THRESHOLD = 0.1
 
 
@@ -123,27 +125,28 @@ def run_technique(name: str, predict_batch: BatchPredictFn, targets: list[int]) 
 
     skipped = len(targets) - len(missing)
     if skipped:
-        print(f"\n=== Teknik: {name} -> {skipped}/{len(targets)} dosya zaten mevcut, atlanıyor ===")
+        print(f"\n=== Technique: {name} -> {skipped}/{len(targets)} files already exist, skipping ===")
     if not missing:
         return
 
-    print(f"=== Teknik: {name} -> {out_dir} ({len(missing)} dosya üretilecek) ===")
+    print(f"=== Technique: {name} -> {out_dir} ({len(missing)} files to generate) ===")
     for mid in missing:
         t0 = time.time()
         out = simulate_match(predict_batch, mid)
         out_path = out_dir / f"{mid}_pose_simulated.parquet"
         out.to_parquet(out_path, index=False)
-        print(f"  {mid}: {len(out)} satır -> {out_path.name} ({time.time() - t0:.1f}s)")
+        print(f"  {mid}: {len(out)} rows -> {out_path.name} ({time.time() - t0:.1f}s)")
 
 
 if __name__ == "__main__":
     t0_all = time.time()
     targets = [m for m in all_match_ids() if m not in POSE_MATCH_IDS]
-    print(f"{len(targets)} pose'suz maça uygulanacak: {targets}")
+    print(f"Will apply to {len(targets)} matches without pose: {targets}")
 
-    # Lib/model sadece gerçekten eksik dosya varsa kuruluyor — zaten üretilmiş
-    # teknikler için (örn. Teknik 1-3 tamamsa) hiçbir şey yeniden hesaplanmaz,
-    # özellikle pahalı RF eğitimi (~13dk/maç-çifti) gereksiz yere tekrarlanmaz.
+    # The lib/model are only built if a file is actually missing — for
+    # techniques that are already complete (e.g. Technique 1-3 done), nothing
+    # is recomputed, so the expensive RF training (~13min/match-pair) in
+    # particular isn't repeated unnecessarily.
     need_lib = any(
         _missing_matches(n, targets)
         for n in ("1_motion_matching", "2_kernel_weighted_knn", "4_adaptive_hybrid_knn")
@@ -152,20 +155,20 @@ if __name__ == "__main__":
 
     lib = None
     if need_lib:
-        print("\nKütüphane kuruluyor (faz hariç, iki pose-maçı)...")
+        print("\nBuilding library (phase excluded, both pose matches)...")
         lib = build_motion_library(POSE_MATCH_IDS, feature_cols=FEATURE_COLS_NO_PHASE)
-        print(f"  motion-matching kütüphanesi: {lib.local_pose.shape[0]} örnek")
+        print(f"  motion-matching library: {lib.local_pose.shape[0]} samples")
     else:
-        print("\nKütüphane gerekmiyor (Teknik 1/2/4 zaten tamam), atlanıyor.")
+        print("\nLibrary not needed (Technique 1/2/4 already complete), skipping.")
 
     reg = None
     if need_reg:
-        print("RF regresyon modeli eğitiliyor (biraz sürebilir)...")
+        print("Training RF regression model (may take a while)...")
         t0 = time.time()
         reg = build_regression_model(POSE_MATCH_IDS, feature_cols=FEATURE_COLS_NO_PHASE)
-        print(f"  RF modeli eğitildi ({time.time() - t0:.1f}s)")
+        print(f"  RF model trained ({time.time() - t0:.1f}s)")
     else:
-        print("RF modeli gerekmiyor (Teknik 3 zaten tamam), atlanıyor.")
+        print("RF model not needed (Technique 3 already complete), skipping.")
 
     run_technique("1_motion_matching", lambda f, r, h: query_pose_batch(lib, f, r, h) if lib else None, targets)
     run_technique(
@@ -186,4 +189,4 @@ if __name__ == "__main__":
         targets,
     )
 
-    print(f"\nToplam süre: {time.time() - t0_all:.1f}s")
+    print(f"\nTotal time: {time.time() - t0_all:.1f}s")
