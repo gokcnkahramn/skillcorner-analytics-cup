@@ -518,6 +518,88 @@ test edilip raporlandı (bkz. "Methodology" kriteri: başarısız denemeleri giz
 kesin karar için her zaman resmi/tutarlı battery (sequential sample + bootstrap CI) ile doğrulanmalı
 — aksi halde yanlış pozitif bir "iyileştirme" production'a girebilirdi.
 
+### Faz 2a.5 — Epistemik düzeltme: yanlış literatür alanına bakıyorduk
+
+İki windowed deneme de başarısız olunca, 2024-2025 akademik ML literatürüne (diffusion-tabanlı
+motion synthesis — GMD, IKMo, CMC, AGRoL) daha fazla bakmak yerine **neden bulamadığımızı**
+sorguladık. Cevap: aradığımız yer yanlıştı. Bu akademik literatür VR/AR (headset+controller) sparse
+tracking senaryosundan besleniyor, bizim senaryomuza (küçük örneklem, spor, gerçek-zamanlı retrieval)
+hitap etmiyor. "Motion matching" teriminin asıl kaynağı akademik ML değil, **oyun endüstrisi**:
+
+- **Simon Clavet, Ubisoft Montreal — GDC 2016, "Motion Matching and The Road to Next-Gen Animation"**
+  https://gdcvault.com/play/1022985/Motion-Matching-and-The-Road — tekniğin orijinal tanıtımı.
+- **GameAnim — "Motion Matching Explained(ish)"** https://www.gameanim.com/?p=14043 — konuşmanın
+  erişilebilir bir özeti.
+- **DualShockers — Ubisoft'un Motion Matching duyurusu** https://www.dualshockers.com/ubisoft-introduces-motion-matching-the-first-step-to-next-gen-animation/
+
+**Kritik fark:** Gerçek motion matching, hiçbir zaman birden fazla gerçek pozu sürekli (frame-bazlı)
+harmanlamıyor. Sistem her an TEK bir gerçek klip/kareyi oynatıyor; klip DEĞİŞİMİ anında (nadir)
+kısa bir cross-fade uyguluyor. Bizim Teknik 2/3/4'ümüz ise HER frame'de k-komşuyu ağırlıklı
+ortalamayla sürekli harmanlıyor — bu, "gerçek" motion matching'den bir sapma.
+
+**Sonuç — kendi metodolojimizi sorguladık:** Teknik 1 (saf, blend'siz, tek-en-yakın-komşu) aslında
+literatürdeki "doğru" motion matching'in ta kendisi — bu yüzden ~%100 derin-fleksiyon koruyor.
+Teknik 2/3/4'ün MPJPE kazancı, k-komşuyu ortalayarak varyansı düşürmekten (bias-variance ödünü)
+geliyor — ama bu ortalama, anatomik gerçekliği (fleksiyon sinyalini) bastırıyor. Bileşen 2'nin asıl
+ihtiyacı ham eklem-pozisyon hassasiyeti değil, **doğru diz-fleksiyon dinamiği** olduğundan, bu MPJPE
+kazancının Bileşen 2 için gerçekten değerli olup olmadığı sorgulandı — bkz. aşağıdaki test.
+
+**Hipotez testi (`src/experiment_technique_choice_for_fatigue.py`) — HİPOTEZ DOĞRULANMADI,
+ama değerli bir bulgu verdi:** Faz 3a/3b'nin tam doğrulama bataryası (tracking-korelasyonu,
+yedek-tazelik testi, pressing-korelasyonu), Teknik 1 ve Teknik 4'ün 18-maçlık sentetik çıktısıyla
+ayrı ayrı koşturuldu:
+
+| | Teknik 1 (sentetik, 18 maç) | Teknik 4 (sentetik, 18 maç) |
+|---|---|---|
+| Tracking-korelasyon (ort. Pearson r) | -0.269 | -0.356 |
+| Yedek-tazelik isabeti | %51.0 (125/245) | %51.4 (126/245) |
+| Pressing-korelasyon (ort. Pearson r) | -0.035 | -0.037 |
+
+(Gerçek 2 maçta iki teknik de birebir aynı sonucu veriyor — beklenen, çünkü gerçek maçlarda sentetik
+teknik seçimi hiç devreye girmiyor.) **Üç metrikte de pratikte fark yok** — Teknik 4 hatta iki
+metrikte marjinal olarak biraz daha iyi. Yani "Teknik 1 anatomik olarak daha doğru, Bileşen 2 için
+daha savunulabilir olabilir" hipotezi **yanlış çıktı**.
+
+**Yorum:** Bu aslında Faz 3a'daki kök-neden teşhisini güçlendiriyor — darboğaz "hangi teknik"
+değil, tüm kinematik-eşleştirme ailesinin yapısal sınırı (birikmiş yorgunluk/kimlik bilgisi
+taşımaması). Hangi teknik kullanılırsa kullanılsın (saf tek-komşu ya da harmanlanmış) sentetik
+veride sonuç aynı kalıyor çünkü sorun teknik-spesifik değil.
+
+**NİHAİ KARAR: Teknik 4, Bileşen 2 için de en az Teknik 1 kadar iyi (ve daha düşük MPJPE'ye sahip)
+olduğu doğrulandığı için production seçimi olarak KESİNLEŞTİ — değiştirmek için hiçbir gerekçe yok.**
+
+### Faz 2a.6 — Kimlik-koşullandırma (identity conditioning): "doğru yöntemle" test edildi, yine olumsuz
+
+Soru şuydu: açık kaynağa sunduğumuzda başkalarının elinde çok daha fazla veri (çok maçlık, tekrar
+eden oyunculu) olabilir — bu durumda "doğru" yöntem olan kimlik-koşullandırmayı (Faz 2a.5'te
+literatürde bulduğumuz identity/content disentanglement fikri) en azından mekanik olarak doğru
+kurup test etsek ne çıkar?
+
+**Veri kısıtı sorunu çözüldü:** 2 pose-maçımız arasında ortak oyuncu yok (çapraz-maç testinde kimlik
+sinyali yapısal olarak hiç var olamaz), bu yüzden **tek bir maçın 1. periyodu kütüphane, 2. periyodu
+test** olacak şekilde (aynı oyuncular her iki periyotta da mevcut) kuruldu — kimlik bilgisinin
+GERÇEKTEN var olduğu, çok-veri senaryosunu simüle eden en adil test. Yöntem: Random Forest
+regresyon (Teknik 3 ailesi), sadece kinematik özellikler vs kinematik + oyuncu kimliği (one-hot).
+
+| | MPJPE | Fleksiyon korunumu (gerçek ~%9-10) |
+|---|---|---|
+| Sadece kinematik (baseline) | 22.9cm / 22.4cm | ~%0.01-0.03 |
+| Kinematik + oyuncu kimliği (one-hot) | 22.7cm / 22.2cm | ~%0.002-0.017 |
+
+**Sonuç: Kimlik bilgisi MPJPE'de ufak bir iyileşme sağlıyor (~%1) ama asıl sorunu (fleksiyon
+sinyalinin neredeyse tamamen yok olması) ÇÖZMÜYOR.** Kök neden kimlik eksikliği değil, RF/ortalama-
+tabanlı regresyonun doğasında var olan aşırı-yumuşatma (Teknik 3'te zaten gördüğümüz aynı sorun) —
+bu, veri ölçeği büyüse (daha çok maç, daha çok tekrar eden oyuncu) bile düzelmeyecek bir **mimari**
+sınırlama, veri kıtlığı sınırlaması değil.
+
+**NİHAİ KARAR: Kimlik-koşullandırma fikri, en uygun koşullarda (kimlik sinyali gerçekten mevcutken)
+bile anlamlı katkı sağlamadığı için REDDEDİLDİ.** Bu, Faz 2a.5'teki literatür bulgusunun (identity/
+content disentanglement çalışmaları çok daha büyük veri + farklı model mimarileri — fizik-tabanlı
+kontrol veya derin öğrenme latent-uzay yöntemleri — kullanıyor) bizim RF-tabanlı basit yaklaşımımıza
+doğrudan taşınamayacağını doğruluyor. Gelecekte bu yöne gidilecekse, RF yerine derin öğrenme tabanlı
+bir disentanglement mimarisi (örn. VAE) gerekir — bu, mevcut proje kapsamının (saf scikit-learn/
+scipy, "out of the box" basitlik hedefi) dışında kalan ayrı bir araştırma hattı olarak not düşülüyor.
+
 ---
 
 ### BİLEŞEN 2: Defans Üzerinden Enerji/Yorgunluk Analizi
