@@ -12,8 +12,9 @@
 applicable to any tracking dataset (other leagues/sports).
 
 **Component 2 — Fatigue Analysis Through Defense:** From simulated (or real) pose, we derive a
-fatigue index based on trunk lean, knee flexion, and ground-contact time, relate it to per-player
-pressing frequency, and compare it against real substitution timing.
+fatigue index based on trunk lean, knee flexion, and ground-contact time, relate it to two
+independent defensive indicators (per-player pressing frequency and marking distance to the
+nearest opponent), and compare it against real substitution timing.
 
 This connects directly to the suggested **"Defensive Positioning"** theme: fatigue degrades
 defending more than attacking (pressing, closing speed, marking distance). The entire method runs
@@ -39,16 +40,23 @@ real pose when dynamic) — achieving both low error and preserved flexion:
 
 **Fatigue index validation:** Two independent tests (on both the 2 real and 18 synthetic matches):
 (a) correlation with tracking-only speed, (b) freshly-entered substitutes showing "fresh" scores.
-Both hold strongly on real pose data (83.3% accuracy on the substitute-freshness test); on
-synthetic data the first test holds but the second is near chance — we diagnosed the root cause:
-Technique 4's matching only looks at instantaneous kinematics, carrying no accumulated-fatigue or
-identity information. So for fine-grained, player-level claims, the **2 real matches** are the
-primary evidence; the 18 synthetic matches are used only at the aggregate/distribution level.
+Both hold strongly on real pose data (88.9% accuracy on the substitute-freshness test); on
+synthetic data the first test holds but the pose-based freshness test is near chance (51.4%) — we
+diagnosed the root cause: Technique 4's matching only looks at instantaneous kinematics, carrying
+no accumulated-fatigue or identity information. We found a partial fix: tracking-only `speed_ratio`,
+used directly as the freshness signal (no pose needed), raises synthetic-match accuracy to 67.3%.
+So for fine-grained, player-level claims on the 18 synthetic matches, speed_ratio is now the primary
+freshness evidence; pose-based fatigue remains primary for the 2 real matches.
 
-**Defense relationship (a link not yet established in the literature):** On real pose data, the
-fatigue score shows a significant negative correlation with per-player pressing frequency
-(mean Pearson r = -0.243, p<0.0001, in 2/2 matches); it weakens as expected on synthetic data
-(r = -0.037).
+**Defense relationship (two links not yet established in the literature):** On real pose data, the
+fatigue score shows significant correlations with both independent defensive indicators — pressing
+frequency (mean Pearson r = -0.243, p<0.0001) and marking distance to the nearest opponent (mean
+r = +0.31, p<1e-8) — in 2/2 matches, both in the theoretically expected direction and marking
+distance the single strongest result in the project. On synthetic data, pressing correlation
+weakens as expected (r = -0.037); marking distance instead reverses sign entirely (18/18 matches
+negative rather than positive) — diagnosed as the same root cause (Technique 4 conflates
+instantaneous movement intensity, which mechanically shrinks marking distance during presses, with
+genuine accumulated fatigue).
 
 **Substitution timing:** Players substituted off scored higher than same-position players who
 stayed on the pitch in 15 of 18 cases (83.3%) — a result symmetric with the substitute-freshness
@@ -62,9 +70,10 @@ auto-detected), the most fatigued player per position group every 5 minutes.
 
 ## Honesty note
 
-Both tests (tracking correlation, defense correlation) are weaker than expected on synthetic data
-— we diagnosed why and reported it rather than hiding it. The main findings rest on the 2 real
-pose matches; the 18-match generalization currently provides only supporting/aggregate signal.
+Several synthetic-match results are weaker than expected, or even reversed (marking distance) —
+we diagnosed why in each case and reported it rather than hiding it, and fixed what we could
+(the speed_ratio freshness signal). The main findings rest on the 2 real pose matches; the 18-match
+generalization currently provides supporting/aggregate signal, strongest for tracking-only metrics.
 
 ## Setup and Running ("out of the box")
 

@@ -859,6 +859,141 @@ consistency, foot-skating, library diversity — `compare_techniques.py`'da yok)
 için hesaplıyor; Faz 2b kısmı artık `data/processed/pose_simulated/` altında bulduğu **her tekniği**
 otomatik işleyip ayrı ayrı raporluyor.
 
+## Faz 5 — savunma hipotezinin genişletilmesi (Faz 3c: marking distance — ÇALIŞTIRILDI, SONUÇLAR AŞAĞIDA)
+
+**Sorun tespiti:** Yarışmanın önerdiği "Defensive Positioning" teması altı alt-boyut listeliyor:
+*"team shape, spacing, pressure, compactness, marking, defensive decision-making"*. Bizim mevcut
+hipotezimiz (Faz 3b, yorgunluk × pressing-sıklığı) bunlardan sadece **pressure**'a dokunuyor —
+team shape/spacing/compactness/marking tamamen ele alınmamıştı. Bu, kullanıcı tarafından fark edilen
+gerçek bir kapsam zayıflığıydı ("sadece yorgunluk analizi yapıyoruz gibi geldi").
+
+**Çözüm (yeni veri gerekmedi):** `src/defense_correlation.py`'a **Faz 3c — marking distance** eklendi:
+- `compute_marking_distance()`: her oyuncunun her frame'de **en yakın rakibe olan mesafesini**
+  (sadece Faz 1 tracking x,y,team_id'den, pose'a hiç gerek yok) hesaplayıp 5-dakikalık bloklara
+  ortalıyor. Bu, **pose-simülasyonunun yapısal sınırlarına (Faz 2a.5/2a.6'da teşhis edilen
+  kimlik/geçmiş eksikliği) hiç tabi değil** — tüm 20 maçta eşit derecede güvenilir olması bekleniyor
+  (pressing/pose-fatigue gibi sadece 2 gerçek maçta güçlü olma riski yok).
+- `correlate_fatigue_with_marking_distance()`: yorgunluk skoru ile marking distance arasındaki
+  korelasyonu test ediyor. **Beklenen yön POZİTİF** (pressing'in aksine) — yorgun oyuncu daha gevşek
+  markaj yapar, mesafe açılır.
+- `__main__` bloğu güncellendi: artık hem Faz 3b (pressing) hem Faz 3c (marking distance) aynı
+  koşuda hesaplanıp ayrı CSV'lere yazılıyor (`faz3b_pressing_correlation_all_matches.csv` +
+  `faz3c_marking_distance_correlation_all_matches.csv`). `run_pipeline.py`'da ek adım gerekmedi —
+  zaten `python -m src.defense_correlation` çağrılıyordu, modül genişledi.
+- **Dürüstlük notu (koda da yazıldı):** Possession (top kimde) bilgisi filtrelenmiyor — bu, "markaj"ı
+  değil, genel "en yakın rakibe mesafe"yi ölçüyor (savunma fazına özel değil). Bilinçli bir
+  basitleştirme, gizlenmiyor.
+- **Performans notu:** Frame-bazlı groupby (~500K+ satır/maç) kullanıyor, `compute_pressing_frequency`
+  (event-bazlı, seyrek) kadar hızlı değil — 20 maçta muhtemelen birkaç dakika sürecek.
+
+**SONUÇLAR (20 maçın tamamında çalıştırıldı, `faz3c_marking_distance_correlation_all_matches.csv`):**
+
+| | Ort. Pearson r | Yön | Anlamlılık |
+|---|---|---|---|
+| **Gerçek (2 maç)** | **+0.29 (1925299) / +0.34 (1996435)** | **beklenen (pozitif)** | p<1.5e-10 / p<2.3e-13 — ikisi de çok güçlü |
+| Sentetik (18 maç) | **ort. ~-0.17** | **TERS (negatif)** | **18/18 maçta negatif**, çoğu p<0.05 |
+
+**Gerçek maçlarda bu, projenin EN GÜÇLÜ tek bulgusu** — pressing korelasyonundan (r=-0.243) bile
+daha yüksek etki büyüklüğü ve daha anlamlı (p<1e-10 seviyesinde). Yorgunluk arttıkça markaj
+mesafesinin açıldığı iddiası çok sağlam destekleniyor.
+
+Ama sentetik veride **rastgele değil, sistemli bir ters dönüş** var — önceki testlerdeki "rastgeleye
+yakın" sonuçtan farklı, 18/18 maçta aynı (yanlış) yönde. **Olası mekanizma:** marking distance sürekli
+ölçülen bir değişken, yüksek-yoğunluklu pres anlarında (sıkı kapanma) doğal olarak küçülüyor. Teknik
+4'ün sentetik fatigue_score'u ise yüksek hızda/dinamik anlarda (tam o pres anlarında) retrieval
+davranışı gereği yapay olarak yükseliyor (Faz 2a.5'teki "anlık yoğunluk, gerçek yorgunlukla
+karıştırılıyor" teşhisiyle birebir tutarlı) — bu ikisi çakışınca sahte negatif korelasyon doğuyor.
+
+**Karar:** Gerçek-maç bulgusu README'ye taşınmalı (projenin en güçlü kanıtı). Sentetik-maç tersine
+dönüşü dürüstçe not düşülecek — gizlenmeyecek, ama Faz 2a.5/2a.6'daki teşhisi daha da güçlendiren
+ek bir kanıt parçası olarak çerçevelenecek.
+
+## Faz 5 — adım 2: speed_ratio'nun kendi başına yedek-tazelik testi (ÇALIŞTIRILDI — BAŞARILI, gerçek bir iyileştirme)
+
+**Soru:** Pose-tabanlı yedek-tazelik testi 18 sentetik maçta rastgeleye yakın (~%51) — bunun kök
+nedeni Faz 2a.5/2a.6'da teşhis edildi (retrieval kimlik/geçmiş taşımıyor). Peki `compute_speed_index`
+(speed_ratio) — pose'a hiç dayanmayan, DOĞRUDAN ÖLÇÜLMÜŞ tracking verisi — kendi başına aynı testte
+daha iyi sonuç verir mi? Bu yapısal sınırlamaya hiç tabi olmaması gerekir çünkü simüle/retrieval
+değil, gerçek ölçüm.
+
+**Yapılan kod değişiklikleri:**
+- `src/fatigue_features.py`: `substitute_vs_starter_gap()`'a `score_col` parametresi eklendi
+  (varsayılan `"fatigue_score"`, geriye uyumlu) — artık herhangi bir (player_col, block,
+  block_start_min) yapısına sahip skor sütunuyla kullanılabiliyor.
+- `src/validate_fatigue_index.py`: `validate_match()` artık `speed_df` üzerinde de
+  `substitute_vs_starter_gap` çağırıyor. **Dikkat — işaret (sign) düzeltmesi gerekti:**
+  `fatigue_score`'da düşük=taze ama `speed_ratio`'da YÜKSEK=taze (daha hızlı koşuyor) — bu yüzden
+  `-speed_ratio` (`inverted_speed_ratio`) kullanılarak aynı "düşük=taze" kuralına çevrildi, aksi halde
+  sonuç ters yorumlanırdı. Çıktıya `n_subs_speed`, `n_subs_fresher_speed`, `diff_avg_speed` kolonları
+  eklendi; özet bölümü artık pose-tabanlı ve speed-tabanlı "taze oranı"nı yan yana basıyor.
+- `run_pipeline.py`'da değişiklik gerekmedi — zaten `python -m src.validate_fatigue_index` çağrılıyor.
+
+**SONUÇLAR (20 maçın tamamında çalıştırıldı, `fatigue_index_validation_all_matches.csv`):**
+
+| | Pose-tabanlı (önceki) | Speed-tabanlı (yeni) |
+|---|---|---|
+| Gerçek (2 maç) | %83.3 (15/18) | **%88.9 (16/18)** |
+| Sentetik (18 maç) | %51.4 (126/245, rastgeleye yakın) | **%67.3 (165/245)** |
+
+**Hipotez doğrulandı — bu gerçek bir iyileştirme.** Tracking-only `speed_ratio`, sentetik maçlarda
+pose-tabanlı skordan **+16 puan** daha isabetli bir "tazelik" göstergesi veriyor (%51→%67), çünkü
+gerçek ölçülmüş veri olduğu için retrieval'ın kimlik/geçmiş-eksikliği sorununa hiç tabi değil.
+Gerçek maçlarda da hafif bir iyileşme var (%83.3→%88.9).
+
+**Karar:** 18 sentetik maç kapsamında, yedek-tazelik iddiası için **birincil kanıt artık speed_ratio
+olmalı**, pose-tabanlı fatigue_score sadece 2 gerçek maçta zenginleştirici/tamamlayıcı katman olarak
+kalmalı. Bu, projenin "sentetik veride bireysel sinyal zayıf" eleştirisine karşı somut, çalışan bir
+kısmi çözüm — README'ye yansıtılmalı.
+
+## Faz 2a.7 — pozisyona-özel kısıtlı kütüphane (test edildi, REDDEDİLDİ)
+
+**Fikir:** "Sentetik veriyi vücut tipine göre iyileştirebilir miyiz?" sorusundan çıktı. SkillCorner
+açık verisinde boy/kilo/uzuv ölçüsü HİÇ YOK (match.json ve aggregate dosyaları kontrol edildi,
+yok) — ama her oyuncunun **spesifik pozisyonu** (match.json `player_role.acronym`, örn. LB/LCB/RCB)
+hem 2 gerçek hem 18 sentetik maçta mevcut. Kimlik-koşullandırmadan (Faz 2a.6) farklı olarak, bir
+pozisyonda (örn. "CB") birden fazla FARKLI oyuncu var (veri kıtlığı duvarına çarpmıyor).
+
+**Yapılan test (`src/experiment_position_specific_matching.py`, artık silindi):** Kütüphaneyi,
+hedef oyuncuyla AYNI spesifik pozisyondaki (LB, veya LCB+RCB="CB") oyunculara ait karelerle
+kısıtlayıp, aynı test setinde (tüm oyuncuları kapsayan) mevcut Teknik 4 ile karşılaştırıldı —
+çapraz-maç, 2 yön × 2 bucket (LB, CB) = 4 ölçüm.
+
+**Sonuç: 4 yönün 4'ünde de MPJPE kötüleşti** (veya aynı kaldı), fleksiyon karışık/çoğunlukla kötü.
+**Kök neden:** Pozisyona kısıtlamak kütüphaneyi ~45 oyuncudan 2-5 oyuncuya düşürüyor — k-NN
+kalitesi aday çeşitliliğine bağlı, havuzu küçültmenin "daha az seçenek" kaybı "anatomik tutarlılık"
+kazancından ağır basıyor. **Yine aynı temel darboğaza çıkıyor: 2 maçlık veri, ince-taneli hiçbir
+koşullandırmayı (kimlik, pencere, pozisyon) desteklemeye yetmiyor.**
+
+**NİHAİ KARAR: REDDEDİLDİ.** Açık kaynak anlatımını güçlendiren bir yan bulgu: "daha büyük bir
+maç/oyuncu veri setiyle bu yöntem muhtemelen işe yarar" iddiası artık somut bir deneyle destekleniyor.
+
+## Faz 2a.8 — taban kalibrasyonu + bacak-segmenti retargeting (test edildi, REDDEDİLDİ)
+
+**Fikir:** İki parçalı. (1) Gerçek pose verisinde oyuncular arası "taban" (ayak-z referansı) ölçüldü
+— **~5-8cm kayma var** (1. yüzdelik ayak-z: maç 1'de -6.5cm ile +1.1cm arası, maç 2'de -4.4cm ile
++0.8cm arası), bu da `ANKLE_CONTACT_THRESHOLD_M=0.08` eşiğiyle aynı büyüklükte — potansiyel bir
+kalibrasyon gürültüsü kaynağı. (2) Çekilen pozun bacak uzunluğu (hip→knee→ankle), hedef oyuncunun
+değil, kaynak kütüphane oyuncusunun gerçek ölçüsü — klasik "motion retargeting" ile (açıları koruyup
+sadece segment uzunluğunu hedefe göre ölçekleyerek) düzeltilebilir mi diye test edildi.
+
+**Yapılan test (`src/experiment_retargeting.py`, artık silindi):** 2 gerçek maçın kapalı döngüsünde
+(hedef oyuncunun GERÇEK bacak uzunluğu ve taban seviyesi bilinirken), Teknik-1-tarzı (k=1) retrieval
+üzerinde 4 varyant karşılaştırıldı: baseline, +taban kalibrasyonu, +bacak retargeting, +ikisi birden.
+
+**Sonuç: Tutarsız, kazan-kazan yok.** Taban kalibrasyonu bir yönde ankle-contact oranını gerçeğe
+yaklaştırdı (0.111→0.129, gerçek 0.142), diğer yönde etkisizdi. Bacak retargeting bir yönde
+neredeyse etkisizken, diğer yönde ankle-contact oranını gerçeğin TERSİ yönünde bozdu (0.142→0.200,
+gerçek 0.112). MPJPE'de her iki düzeltme de her iki yönde ölçüm-gürültüsü seviyesinde kaldı
+(±0.01-0.08cm) — çünkü birkaç cm'lik taban kayması, toplam ~31cm'lik MPJPE'nin yanında ihmal
+edilebilir kalıyor. Bacak retargeting'in bir yönde zararlı çıkması: uzunluğu düzeltmek, retrieval'ın
+zaten yanlış seçtiği POZ ŞEKLİNİ (kalça pozisyonu, genel duruş) düzeltmiyor, üstüne yeni bir hata
+türü bindirebiliyor.
+
+**NİHAİ KARAR: REDDEDİLDİ** — iki yönde tutarlı bir kazanç yok. Taban kalibrasyonunun bir yönde
+gösterdiği kısmi iyileşme, "gözlemlenen sorun gerçek ama düzeltmesi basit bir doğrusal ofsetten daha
+karmaşık" sonucunu destekliyor, ileride (daha büyük veri + daha sofistike retargeting modeliyle)
+tekrar bakılabilecek bir not olarak bırakılıyor.
+
 ## Kurulum Notları
 
 - `data/opendata` kendi başına ayrı bir git reposu (nested) — ana repo bunu `.gitignore` ile hariç

@@ -210,10 +210,21 @@ def get_late_entry_player_ids(match_id: int, min_start_frame: int = 100) -> list
     return subs
 
 
-def substitute_vs_starter_gap(fatigue_df: pd.DataFrame, sub_ids: list[int], player_col: str = "player_id") -> dict:
+def substitute_vs_starter_gap(
+    fatigue_df: pd.DataFrame, sub_ids: list[int], player_col: str = "player_id",
+    score_col: str = "fatigue_score",
+) -> dict:
     """Compares substitutes' score in their first block on the pitch against
     the average of full-match players (already on the pitch in block 0) at
-    the same minute. A negative 'diff_avg' = substitutes are fresher (expected)."""
+    the same minute. A negative 'diff_avg' = substitutes are fresher (expected).
+
+    score_col: which column to treat as the "freshness" score. Defaults to
+    the pose-based fatigue_score, but this works equally with any per-block
+    score sharing the same (player_col, block, block_start_min) structure —
+    e.g. compute_speed_index's tracking-only `speed_ratio`, to test whether a
+    pose-free signal is a better/worse freshness indicator (see
+    src/validate_fatigue_index.py).
+    """
     first_block_per_player = fatigue_df.groupby(player_col)["block_start_min"].min()
     starter_ids = first_block_per_player[first_block_per_player == 0].index.tolist()
 
@@ -231,8 +242,8 @@ def substitute_vs_starter_gap(fatigue_df: pd.DataFrame, sub_ids: list[int], play
         rows.append({
             "player_id": pid,
             "entry_minute": first.block_start_min,
-            "sub_score": first.fatigue_score,
-            "starter_avg": same_minute_starters["fatigue_score"].mean(),
+            "sub_score": first[score_col],
+            "starter_avg": same_minute_starters[score_col].mean(),
         })
     if not rows:
         return {"n_subs": 0}

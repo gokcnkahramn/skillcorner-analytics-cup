@@ -3,6 +3,17 @@ tracking-only speed cross-validation) on both the 2 real pose matches and the
 18 synthetic (simulated) matches produced by Technique 4, reporting the
 results in a single consolidated table.
 
+Also runs the substitute-freshness test a SECOND time using tracking-only
+`speed_ratio` (compute_speed_index) directly as the "freshness" score,
+instead of the pose-based fatigue_score — see research_notes/PLANNING_NOTES.md.
+Motivation: the pose-based freshness test is near chance on the 18 synthetic
+matches (Faz 2a.5/2a.6: pose-simulation retrieval carries no per-player
+identity/history). speed_ratio is REAL measured tracking data, not
+simulated, so it isn't subject to that structural limitation — if it scores
+meaningfully better on synthetic matches, it's a more defensible primary
+freshness signal for the 18-match scope, with pose-fatigue reserved for the
+2 real matches where it's reliable.
+
 Run:
     python -m src.validate_fatigue_index
 """
@@ -58,6 +69,14 @@ def validate_match(match_id: int) -> dict:
 
     sub_ids = get_late_entry_player_ids(match_id)
     gap = substitute_vs_starter_gap(fatigue_df, sub_ids)
+
+    # substitute_vs_starter_gap assumes LOWER score = fresher (true for
+    # fatigue_score). For speed_ratio it's the opposite (higher = fresher,
+    # closer to/above baseline), so we negate it here to reuse the same
+    # "lower is fresher" convention and keep n_subs_lower's meaning
+    # consistent (a correctly-signed freshness hit) across both signals.
+    speed_df = speed_df.assign(inverted_speed_ratio=-speed_df["speed_ratio"])
+    gap_speed = substitute_vs_starter_gap(speed_df, sub_ids, score_col="inverted_speed_ratio")
     traj = trajectory_since_entry(fatigue_df, sub_ids, max_blocks=4)
     traj_str = ", ".join(f"{int(row['mean']*1000)}" for _, row in traj.iterrows()) if len(traj) else "-"
 
@@ -75,6 +94,11 @@ def validate_match(match_id: int) -> dict:
         "sub_avg": gap.get("sub_avg", float("nan")),
         "starter_avg": gap.get("starter_avg", float("nan")),
         "diff_avg": gap.get("diff_avg", float("nan")),
+        # speed-based freshness hit count/diff, already sign-flipped to the
+        # same "lower/negative = fresher" convention as the pose-based test
+        "n_subs_speed": gap_speed.get("n_subs", 0),
+        "n_subs_fresher_speed": gap_speed.get("n_subs_lower", 0),
+        "diff_avg_speed": gap_speed.get("diff_avg", float("nan")),
         "trend_first4blocks_x1000": traj_str,
     }
 
@@ -96,8 +120,9 @@ if __name__ == "__main__":
             continue
         rows.append(row)
         print(f"{match_id} ({row['type']}): r={row['pearson_r']:.3f}, rho={row['spearman_rho']:.3f}, "
-              f"{row['n_subs_lower']}/{row['n_subs']} subs lower, "
-              f"diff={row['diff_avg']:.4f} ({time.time()-t1:.1f}s)")
+              f"pose-freshness {row['n_subs_lower']}/{row['n_subs']}, "
+              f"speed-freshness {row['n_subs_fresher_speed']}/{row['n_subs_speed']} "
+              f"({time.time()-t1:.1f}s)")
 
     result = pd.DataFrame(rows)
     out_path = OUT_DIR / "fatigue_index_validation_all_matches.csv"
@@ -110,10 +135,24 @@ if __name__ == "__main__":
         print(f"  Mean Pearson r: {sub['pearson_r'].mean():.3f}")
         print(f"  Mean Spearman rho: {sub['spearman_rho'].mean():.3f}")
         print(f"  Matches with negative correlation (expected direction): {(sub['pearson_r'] < 0).sum()}/{len(sub)}")
+
         total_subs = sub["n_subs"].sum()
         total_lower = sub["n_subs_lower"].sum()
-        print(f"  Total subs: {total_subs}, scored lower: {total_lower} ({100*total_lower/total_subs:.1f}%)")
-        print(f"  Mean diff (sub-starter): {sub['diff_avg'].mean():.4f}")
+        pose_pct = 100 * total_lower / total_subs if total_subs else float("nan")
+        print(f"  [pose-based] Total subs: {total_subs}, scored fresher: {total_lower} ({pose_pct:.1f}%)")
+        print(f"  [pose-based] Mean diff (sub-starter): {sub['diff_avg'].mean():.4f}")
+
+        total_subs_speed = sub["n_subs_speed"].sum()
+        total_fresher_speed = sub["n_subs_fresher_speed"].sum()
+        speed_pct = 100 * total_fresher_speed / total_subs_speed if total_subs_speed else float("nan")
+        print(f"  [speed-only] Total subs: {total_subs_speed}, scored fresher: {total_fresher_speed} ({speed_pct:.1f}%)")
+        print(f"  [speed-only] Mean diff (sub-starter, sign-flipped): {sub['diff_avg_speed'].mean():.4f}")
 
     print(f"\nAll results: {out_path}")
+    print(
+        "\nInterpretation guide: compare the [pose-based] vs [speed-only] 'scored fresher' % on "
+        "synthetic matches. If speed-only is meaningfully higher, tracking-only speed_ratio is a "
+        "more defensible primary freshness signal for the 18-match scope than pose-based "
+        "fatigue_score — see research_notes/PLANNING_NOTES.md."
+    )
     print(f"Total time: {time.time() - t0:.1f}s")
