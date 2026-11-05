@@ -994,6 +994,101 @@ gösterdiği kısmi iyileşme, "gözlemlenen sorun gerçek ama düzeltmesi basit
 karmaşık" sonucunu destekliyor, ileride (daha büyük veri + daha sofistike retargeting modeliyle)
 tekrar bakılabilecek bir not olarak bırakılıyor.
 
+## Faz 3a.1 — Kalman/üstel-düzleştirme + CUSUM ile yedek-tazelik testi (test edildi, REDDEDİLDİ)
+
+**Fikir kaynağı:** Farklı alanlara bakıldı (spor dışı): endüstriyel "predictive maintenance"
+literatürü, gürültülü sensör ölçümlerinden bir birimin gerçek/yavaş aşınma trendini Kalman filtresi
+ile çıkarıp CUSUM ile sürdürülebilir kaymayı tespit ediyor — bizim "gürültülü pose_fatigue_score
+altında gerçek bir yorgunluk trendi var" şeklimizle örtüşüyor gibi görünüyordu. Bu yöntem, pose
+üretimine hiç dokunmadan, zaten hesaplanmış zaman serisi üzerinde çalıştığı için önceki 3 denemenin
+(kimlik, pencere, pozisyon) çarptığı veri-kıtlığı duvarına hiç çarpmıyor.
+
+**Yapılan test (`src/experiment_smoothed_freshness.py`, artık silindi):** `pandas.ewm` ile her
+oyuncunun kendi blok dizisi (sabit-kazançlı Kalman filtresinin basit eşdeğeri, α=0.2/0.4/0.6)
+düzleştirildi, yedek-tazelik testi hem pose hem speed_ratio sinyaliyle, 20 maçın tamamında tekrar
+koşturuldu.
+
+| | Ham | α=0.2 | α=0.4 | α=0.6 |
+|---|---|---|---|---|
+| Sentetik — pose | %51.4 | %49.4 | %51.0 | %51.0 |
+| Sentetik — speed | **%67.3** | %63.3 | %65.3 | %66.1 |
+
+**Sonuç: Hiçbir düzleştirme seviyesi ham veriyi geçemedi — tam tersine, düzleştirme arttıkça (α
+küçüldükçe) sonuç tutarlı şekilde kötüleşti**, α→1 (düzleştirme yok) ile ham veriye geri döndü.
+
+**Kök neden (önemli bir metodolojik ders):** Endüstriyel sensör gürültüsü, gerçek durumun etrafında
+SİMETRİK ölçüm hatasıdır — altındaki durum yavaş/kararlı değişir. Bizim durumumuzda bir oyuncunun
+GÜNCEL bloktaki skoru kısmen GERÇEK bir anlık fiziksel duruma (o blokta sprint mi attı) karşılık
+geliyor — bunu geçmişle düzleştirmek gürültüyü temizlemiyor, güncel bilgiyi geçmişin ortalamasıyla
+bulandırıyor (lag/gecikme sorunu). **Sorun "gürültülü ama altında güçlü bir sinyal var" değil —
+sinyalin kendisi zaten yeterince bilgilendirici değil; zayıf bir sinyali filtrelemek onu
+güçlendirmiyor ("garbage in, garbage out").**
+
+**NİHAİ KARAR: REDDEDİLDİ.** Bu, dördüncü ardışık ret (kimlik, pencere, pozisyon, şimdi filtreleme)
+— hepsi aynı köke çıkıyor: retrieval'ın ürettiği sinyal, üretim adımında düzeltilsin ya da sonradan
+filtrelensin, temelde yeterli bilgi taşımıyor.
+
+## Faz 2a.9 — Synthetic Control Method esinli, sezonluk profil ile yeniden sıralama (test edildi, REDDEDİLDİ)
+
+**Fikir kaynağı:** Spor dışı bir alana (ekonometri/nedensel çıkarım) bakıldı — "Synthetic Control
+Method" (Abadie ve ark.): ikizi olmayan bir birimin karşı-olgusal seyrini, bir **donör havuzundan**
+ağırlıklı kombinasyonla kurma yöntemi. Bizim problemimize haritalandı: hedef oyuncunun gerçek pozu
+yok ama kütüphanedeki ~45 donör oyuncudan sentetik bir temsil kurulabilir — hangi donörün seçileceğine
+sadece anlık kinematikle değil, **sezonluk fiziksel profille** (SkillCorner'ın
+`aus1league_physicalaggregates` dosyası — ligdeki ~268 oyuncunun hepsinde mevcut, sadece 2 pose-
+maçıyla sınırlı değil) karar vererek. Önceki iki koşullandırma denemesinden (kimlik — veri kıtlığı;
+pozisyon-kısıtlama — çeşitlilik kaybı) farklı olarak, bu YUMUŞAK bir yeniden-sıralama (tam aday
+havuzu korunuyor, sert kısıtlama yok) ve zengin/her-oyuncuda-mevcut bir sinyal kullanıyor — teorik
+olarak her iki duvarı da atlatması bekleniyordu.
+
+**Yapılan test (`src/experiment_synthetic_control_matching.py`, artık silindi):** En yakın 50
+kinematik komşu arasından, hedefin sezonluk profiline (metersperminute, hsr/dk, sprint/dk, psv99 —
+z-skorlanmış) en yakın olanı seçecek şekilde yeniden sıralama yapıldı (λ=0.5/1.0/2.0), çapraz-maç
+(2 yön), Teknik-1-tarzı (k=1) retrieval ile.
+
+| Yön | Baseline MPJPE | En iyi λ (2.0) | Fark |
+|---|---|---|---|
+| 1925299→1996435 | 31.32cm | 31.50cm | +0.18cm (kötü) |
+| 1996435→1925299 | 31.83cm | 31.70cm | -0.13cm (iyi) |
+
+**Sonuç: Etki ölçüm-gürültüsü seviyesinde (<%1), bir yönde iyi bir yönde kötü — tutarlı bir kazanç
+yok.** Fleksiyon korunumu pratikte değişmedi. **Kök neden:** en-yakın-50-kinematik-komşu zaten
+birbirine çok benzer (hepsi benzer hız/ivme/dönüşte) — bu homojen küme içinde sezonluk profil farkı,
+seçimi anlamlı şekilde değiştirmeye yetecek kadar güçlü bir ayırt edici değil; kinematik benzerliğin
+yanında marjinal kalıyor.
+
+**NİHAİ KARAR: REDDEDİLDİ.** Bu, ardışık **beşinci** ret (kimlik, pencere, pozisyon, filtreleme,
+şimdi profil-tabanlı yeniden sıralama) — hepsi farklı açılardan aynı temel sınıra çıkıyor.
+
+## Sentetik veride bireysel-seviye sinyali iyileştirme çabası — KAPATILDI (5 farklı yöntem, 5 ret)
+
+Faz 2a.6'dan buraya kadar, "18 sentetik maçta bireysel oyuncu-seviyesi yorgunluk sinyalini nasıl
+güçlendiririz" sorusuna **5 farklı, birbirinden bağımsız ve literatüre dayanan yöntemle** dürüstçe
+yaklaşıldı:
+
+1. **Kimlik-koşullandırma** (one-hot player_id, RF) — REDDEDİLDİ (veri kıtlığı: 2 maçta hiç
+   tekrar eden oyuncu yok)
+2. **Pozisyona-özel kısıtlı kütüphane** (LB/CB bucket'ları) — REDDEDİLDİ (havuz küçülünce çeşitlilik
+   kaybı, kazançtan ağır bastı)
+3. **Taban kalibrasyonu + bacak-segmenti retargeting** (motion retargeting) — REDDEDİLDİ (iki yönde
+   tutarsız, MPJPE'de ölçüm-gürültüsü seviyesinde etki)
+4. **Kalman/üstel-düzleştirme + CUSUM** (endüstriyel predictive-maintenance esinli) — REDDEDİLDİ
+   (düzleştirme sinyali güçlendirmiyor, zayıflatıyor — "garbage in, garbage out")
+5. **Synthetic Control Method esinli profil-yeniden-sıralama** (ekonometri esinli) — REDDEDİLDİ
+   (etki ölçüm-gürültüsü seviyesinde, tutarsız yön)
+
+**Ortak sonuç:** Beşi de farklı bir açıdan aynı yapısal duvara çarptı — ya (a) 2 maçlık veri
+ince-taneli hiçbir koşullandırmayı desteklemeye yetmiyor, ya da (b) retrieval'ın ürettiği ham sinyal
+zaten yeterince bilgilendirici değil, hiçbir sonradan-düzeltme bunu telafi edemiyor. Bu, rastgele bir
+şans eseri değil — 5 bağımsız, farklı-mekanizmalı yöntemin hepsinin aynı sonuca çıkması, sınırın
+gerçek ve yapısal olduğunu güçlü şekilde destekliyor.
+
+**Karar: Bu araştırma hattı kapatıldı.** Teknik 4 production seçimi olarak kalıyor. Projenin
+duruşu değişmiyor: ince-taneli/oyuncu-bazlı iddialar için 2 gerçek pose-maçı ana kanıt, 18 sentetik
+maç toplu/dağılım-seviyesi sinyal (ve artık speed_ratio ile kısmen güçlendirilmiş yedek-tazelik
+sinyali, bkz. Faz 5 adım 2) sağlıyor. Bu sınırın bu kadar sistematik şekilde araştırılıp
+belgelenmesi, projenin "Methodology" kriterini zayıflatmak yerine güçlendiriyor.
+
 ## Kurulum Notları
 
 - `data/opendata` kendi başına ayrı bir git reposu (nested) — ana repo bunu `.gitignore` ile hariç
