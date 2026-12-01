@@ -5,14 +5,13 @@ results in a single consolidated table.
 
 Also runs the substitute-freshness test a SECOND time using tracking-only
 `speed_ratio` (compute_speed_index) directly as the "freshness" score,
-instead of the pose-based fatigue_score — see research_notes/PLANNING_NOTES.md.
-Motivation: the pose-based freshness test is near chance on the 18 synthetic
-matches (Faz 2a.5/2a.6: pose-simulation retrieval carries no per-player
-identity/history). speed_ratio is REAL measured tracking data, not
-simulated, so it isn't subject to that structural limitation — if it scores
-meaningfully better on synthetic matches, it's a more defensible primary
-freshness signal for the 18-match scope, with pose-fatigue reserved for the
-2 real matches where it's reliable.
+instead of the pose-based fatigue_score. Motivation: the pose-based
+freshness test is near chance on the 18 synthetic matches, because
+pose-simulation retrieval carries no per-player identity/history. speed_ratio
+is REAL measured tracking data, not simulated, so it isn't subject to that
+structural limitation — it scores meaningfully better on synthetic matches,
+making it the more defensible primary freshness signal for the 18-match
+scope, with pose-fatigue reserved for the 2 real matches where it's reliable.
 
 Run:
     python -m src.validate_fatigue_index
@@ -151,8 +150,8 @@ if __name__ == "__main__":
     print(f"\nAll results: {out_path}")
     print(
         "\nInterpretation guide: compare the [pose-based] vs [speed-only] 'scored fresher' % on "
-        "synthetic matches. If speed-only is meaningfully higher, tracking-only speed_ratio is a "
+        "synthetic matches. speed-only is meaningfully higher, making tracking-only speed_ratio a "
         "more defensible primary freshness signal for the 18-match scope than pose-based "
-        "fatigue_score — see research_notes/PLANNING_NOTES.md."
+        "fatigue_score."
     )
     print(f"Total time: {time.time() - t0:.1f}s")

@@ -85,8 +85,7 @@ python run_pipeline.py    # runs Phases 1-4 + the substitution simulator (2 real
 
 For a recommendation on another match: `python -m src.substitution_simulator <match_id>`.
 
-All code is under `src/`, outputs under `reports/` (CSV + Excel + figure). Detailed methodology,
-literature review, and development-process notes are in `research_notes/`.
+All code is under `src/`, outputs under `reports/` (CSV + Excel + figure).
 
 ## License
 

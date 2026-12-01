@@ -11,20 +11,19 @@ Phase 3b decisions (see README "Phase 3b — decisions finalized"):
   correlation) — this link hasn't been established yet in the literature
   (see the 2024+ review), we're testing it here.
 
-Phase 3c decisions (added later — see research_notes/PLANNING_NOTES.md,
-"Faz 5 — savunma hipotezinin genişletilmesi"): pressing frequency alone only
-touches the "pressure" dimension of the competition's suggested Defensive
-Positioning theme ("team shape, spacing, pressure, compactness, marking,
-defensive decision-making"). Marking distance (each player's distance to
-their nearest opponent) directly addresses the "marking" and "team
+Phase 3c decisions (added later): pressing frequency alone only touches the
+"pressure" dimension of the competition's suggested Defensive Positioning
+theme ("team shape, spacing, pressure, compactness, marking, defensive
+decision-making"). Marking distance (each player's distance to their
+nearest opponent) directly addresses the "marking" and "team
 shape/compactness" dimensions, which the project otherwise doesn't cover.
 - Unit of analysis: per-player, same as Phase 3b.
 - Defense indicator: per-player, per-5-minute-block MEAN distance (meters)
   to the nearest opponent, computed directly from Phase 1 tracking (x, y,
   team_id) — no pose needed at all. Unlike pressing (sparse, event-based)
   this is a continuous measurement available at every on-pitch frame, so it
-  is NOT subject to the pose-simulation structural limitations documented in
-  Faz 2a.5/2a.6 (identity/history-free retrieval) — it should be equally
+  is NOT subject to the pose-simulation technique's structural limitations
+  (retrieval carries no per-player identity/history) — it should be equally
   reliable on all 20 matches, not just the 2 real-pose ones.
 - Expectation: marking distance GROWS as fatigue increases (positive
   correlation) — a fatigued defender closes down less tightly. Note the
