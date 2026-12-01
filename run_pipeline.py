@@ -40,6 +40,7 @@ STEPS: list[tuple[str, list[str]]] = [
     ("Phase 3b — fatigue x pressing correlation (20 matches)", [sys.executable, "-m", "src.defense_correlation"]),
     ("Phase 4 — substitution case studies", [sys.executable, "-m", "src.substitution_case_studies"]),
     ("Phase 4b — substitution simulator (default: 2 real-pose matches)", [sys.executable, "-m", "src.substitution_simulator"]),
+    ("Presentation figures (anonymized, football-style charts)", [sys.executable, "-m", "src.make_presentation_figures"]),
 ]
 
 

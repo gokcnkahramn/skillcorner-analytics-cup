@@ -1,4 +1,4 @@
-# Defensive Fatigue & Substitution Timing
+# PosePress: Defensive Fatigue & Substitution Timing
 
 **PySport x SkillCorner Analytics Cup 2.0** — using Football data from the Australian A-League
 2024/25, a two-part project that derives player fatigue from tracking data, relates it to
