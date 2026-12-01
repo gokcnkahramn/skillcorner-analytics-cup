@@ -2,7 +2,7 @@
 (Component 1: tracking -> pose simulation) with a single command.
 
 Run:
-    python -m src.report_faz2
+    python -m src.report_phase2
 
 Output: a console summary + a chart-enabled Excel report under
 data/opendata/../reports/ (src/export_excel_report.py).
@@ -45,7 +45,7 @@ def section(title: str) -> None:
     print("=" * 70)
 
 
-def compute_faz2a() -> dict:
+def compute_phase2a() -> dict:
     """Computes Phase 2a metrics (without printing) — both the console and
     Excel output are generated from this single result."""
     per_direction = []
@@ -73,7 +73,7 @@ def compute_faz2a() -> dict:
     return {"per_direction": per_direction, "summary_df": summary_df}
 
 
-def print_faz2a(data: dict) -> None:
+def print_phase2a(data: dict) -> None:
     section("PHASE 2a — Cross-match validation (motion matching, Component 1)")
     for d in data["per_direction"]:
         print(f"\n--- {d['direction']} ---")
@@ -102,7 +102,7 @@ def available_techniques() -> list[str]:
     return sorted(p.name for p in SIMULATED_DIR.iterdir() if p.is_dir())
 
 
-def compute_faz2b(technique: str) -> pd.DataFrame:
+def compute_phase2b(technique: str) -> pd.DataFrame:
     targets = [m for m in all_match_ids() if m not in POSE_MATCH_IDS]
     tech_dir = SIMULATED_DIR / technique
     rows = []
@@ -130,7 +130,7 @@ def compute_faz2b(technique: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def print_faz2b(technique: str, summary: pd.DataFrame, n_targets: int) -> None:
+def print_phase2b(technique: str, summary: pd.DataFrame, n_targets: int) -> None:
     section(f"PHASE 2b — Generalization to 18 matches: sanity/consistency check [{technique}]")
     missing = n_targets - len(summary)
     print(f"Target match count: {n_targets}, missing files: {missing}")
@@ -155,26 +155,26 @@ if __name__ == "__main__":
     # Phase 2a's deep metric battery (MPJPE/PA-MPJPE/bone/foot skating/diversity)
     # is computed only for Technique 1 (motion matching) — use
     # src/compare_techniques.py to compare Techniques 2/3 against these metrics.
-    faz2a = compute_faz2a()
-    print_faz2a(faz2a)
+    phase2a = compute_phase2a()
+    print_phase2a(phase2a)
 
     techniques = available_techniques()
     if not techniques:
         print("\n[WARNING] No technique data under data/processed/pose_simulated/ — "
               "run `python -m src.apply_pose_simulation` first.")
 
-    faz2b_by_technique: dict[str, pd.DataFrame] = {}
+    phase2b_by_technique: dict[str, pd.DataFrame] = {}
     for tech in techniques:
-        summary = compute_faz2b(tech)
-        print_faz2b(tech, summary, targets_n)
-        faz2b_by_technique[tech] = summary
+        summary = compute_phase2b(tech)
+        print_phase2b(tech, summary, targets_n)
+        phase2b_by_technique[tech] = summary
 
         out_dir = TECHNIQUE_COMPARISON_DIR / tech
         out_dir.mkdir(parents=True, exist_ok=True)
-        summary.to_csv(out_dir / "faz2b_full_scale_sanity_check.csv", index=False)
+        summary.to_csv(out_dir / "phase2b_full_scale_sanity_check.csv", index=False)
         if len(summary):
             xlsx_path = write_phase2b_only_report(
-                tech, summary, out_dir / "faz2b_full_scale_sanity_check.xlsx"
+                tech, summary, out_dir / "phase2b_full_scale_sanity_check.xlsx"
             )
             print(f"  -> {xlsx_path}")
 
@@ -182,8 +182,8 @@ if __name__ == "__main__":
 
     # Technique 1's full report (Phase2a deep metrics + its own Phase2b) is
     # also kept in a single combined Excel file for backward compatibility.
-    out_path = ROOT / "reports" / "faz2_motion_matching_detailed_report.xlsx"
-    tech1_faz2b = faz2b_by_technique.get("1_motion_matching", pd.DataFrame())
-    if len(tech1_faz2b):
-        write_report(faz2a, tech1_faz2b, out_path)
+    out_path = ROOT / "reports" / "phase2_motion_matching_detailed_report.xlsx"
+    tech1_phase2b = phase2b_by_technique.get("1_motion_matching", pd.DataFrame())
+    if len(tech1_phase2b):
+        write_report(phase2a, tech1_phase2b, out_path)
         print(f"Combined report (Technique 1): {out_path}")

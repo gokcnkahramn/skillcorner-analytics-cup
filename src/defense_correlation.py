@@ -202,11 +202,11 @@ if __name__ == "__main__":
               f"marking-distance r={mr['pearson_r']:.3f} (p={mr['pearson_p']:.4f})")
 
     pressing_res = pd.DataFrame(pressing_rows)
-    pressing_path = out_dir / "faz3b_pressing_correlation_all_matches.csv"
+    pressing_path = out_dir / "phase3b_pressing_correlation_all_matches.csv"
     pressing_res.to_csv(pressing_path, index=False)
 
     marking_res = pd.DataFrame(marking_rows)
-    marking_path = out_dir / "faz3c_marking_distance_correlation_all_matches.csv"
+    marking_path = out_dir / "phase3c_marking_distance_correlation_all_matches.csv"
     marking_res.to_csv(marking_path, index=False)
 
     print(f"\n{'=' * 70}\nSUMMARY — Phase 3b (pressing frequency, expected NEGATIVE)\n{'=' * 70}")

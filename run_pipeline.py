@@ -34,7 +34,7 @@ STEPS: list[tuple[str, list[str]]] = [
     ("Phase 2a prep — pose data (1996435)", [sys.executable, "-m", "src.pose_loading", "1996435"]),
     ("Phase 2b — 4 techniques x 18 matches pose simulation", [sys.executable, "-m", "src.apply_pose_simulation"]),
     ("Phase 2a/2b validation — 4-technique comparison", [sys.executable, "-m", "src.compare_techniques"]),
-    ("Phase 2 report — deep metrics + Excel", [sys.executable, "-m", "src.report_faz2"]),
+    ("Phase 2 report — deep metrics + Excel", [sys.executable, "-m", "src.report_phase2"]),
     ("Figure — real vs simulated skeleton comparison", [sys.executable, "-m", "src.visualize_skeleton_comparison"]),
     ("Phase 3a — fatigue index validation (20 matches)", [sys.executable, "-m", "src.validate_fatigue_index"]),
     ("Phase 3b — fatigue x pressing correlation (20 matches)", [sys.executable, "-m", "src.defense_correlation"]),

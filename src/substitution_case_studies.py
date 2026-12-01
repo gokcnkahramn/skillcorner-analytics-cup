@@ -123,5 +123,5 @@ if __name__ == "__main__":
 
     out_path_dir = __import__("src.data_loading", fromlist=["ROOT"]).ROOT / "reports" / "fatigue_validation"
     out_path_dir.mkdir(parents=True, exist_ok=True)
-    combined.to_csv(out_path_dir / "faz4_substitution_case_studies.csv", index=False)
-    print(f"\nSaved: {out_path_dir / 'faz4_substitution_case_studies.csv'}")
+    combined.to_csv(out_path_dir / "phase4_substitution_case_studies.csv", index=False)
+    print(f"\nSaved: {out_path_dir / 'phase4_substitution_case_studies.csv'}")
